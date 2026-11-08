@@ -20,6 +20,14 @@ Temperatur, Wind, Bewölkung und benachbarte Zeitstützen müssen weiterhin gül
 sein. Ohne vollständige Tagesabdeckung bleibt die Tagesenergie unverfügbar.
 Parser/Sonnenstandsberechnung laufen beim HA-Wetterabruf außerhalb des Eventloops.
 
+Der Providerparser akzeptiert positive ursprüngliche GHI-, DNI- und DHI-Werte
+jeweils nur bis **1600 W/m²**. Das ist ein konservativer Eingangsvertrag, kein
+Clipping: Überschreitungen bleiben als abgelehnte Stunden sichtbar. Der interne
+`WeatherPoint`-Bereich ist wegen anderer Erzeugungspfade, etwa begrenzter lokaler
+GHI-Skalierung, weiter; daraus folgt keine Qualifikation eines echten
+Providerstundenwerts außerhalb dieses Eingangsvertrags. Eine Erweiterung benötigt
+einen gesonderten Quellen-/Vertragsabgleich und ist nicht Teil der Nachtkorrektur.
+
 `weather_diagnostics.<Modell>` am Prognosestatus und in der Integrationsdiagnose
 nennt Policy, Empfangszeit, `normalized_count`, bis zu acht Originalwertbeispiele
 mit Start/Ende und `rejected_radiation_count` mit bis zu acht Endzeiten. Diese

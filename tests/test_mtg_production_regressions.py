@@ -1,20 +1,118 @@
 """Native counterexamples for production review claims, without live HA access."""
 from copy import deepcopy
+from dataclasses import replace
+from datetime import timedelta
 from importlib.metadata import requires
 import json
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from freezegun import freeze_time
+from homeassistant.loader import Manifest
 import probatio as vol
 import pytest
 
 from custom_components.adaptive_solar import config_flow, services
+from custom_components.adaptive_solar.coordinator import AdaptiveSolarCoordinator
+from custom_components.adaptive_solar.core.models import InverterConfig, StringConfig
 from custom_components.adaptive_solar.core.mtg_shade import read_mtg_handoff
 from custom_components.adaptive_solar.core.shading import BeamShadeTable
 from custom_components.adaptive_solar.core.replay import hydrate_forecast
 from custom_components.adaptive_solar.diagnostics import async_get_config_entry_diagnostics
 from tests.test_mtg_shade import NOW, SITE, handoff, mtg_step
 from tests.test_mtg_shade_coordinator import instance, physics_seams, put_handoff, sources
+
+
+def test_supported_minimum_version_metadata_is_in_hacs_not_native_manifest():
+    root = Path(__file__).resolve().parents[1]
+    hacs = json.loads((root / 'hacs.json').read_bytes())
+    manifest = json.loads((root / 'custom_components/adaptive_solar/manifest.json').read_bytes())
+    assert hacs['homeassistant'] == '2026.10.2'
+    assert 'homeassistant' not in Manifest.__annotations__
+    assert 'homeassistant' not in manifest
+
+
+@pytest.mark.parametrize('gap,edge', [(0, 180), (60, 120), (288, 0)])
+def test_partial_single_cell_baseline_is_its_original_mean_on_exact_measured_support(gap, edge):
+    from custom_components.adaptive_solar.coordinator import join_training
+    from custom_components.adaptive_solar.core.measurement import integrate_original
+    from tests.test_measurement_gap_tolerance import START, native, rich_forecast
+
+    row = rich_forecast()
+    middle, end = START + timedelta(minutes=30), START + timedelta(hours=1)
+    pieces = [native(START + timedelta(seconds=edge), middle, power=600),
+              native(middle + timedelta(seconds=gap), end, power=1500)]
+    originals = deepcopy((row, pieces))
+    sample, = join_training([row], pieces)
+    baseline, features = integrate_original([row], sample.measurement_support)
+    assert sample.baseline_w == baseline == features['baseline_w']
+    for name, value in row['features'].items():
+        assert sample.features[name] == pytest.approx(value)
+        assert features[name] == pytest.approx(value)
+    seconds = sum((b - a).total_seconds() for a, b in sample.measurement_support)
+    assert sample.actual_w * seconds / 3_600_000 == pytest.approx(sum(p['energy_kwh'] for p in pieces))
+    assert sample.features['lead_hours'] == row['features']['lead_hours']
+    assert sample.features['measurement_coverage_fraction'] == pytest.approx(seconds / 3600)
+    assert (row, pieces) == originals
+
+
+@pytest.mark.parametrize('enabled,mtg_failure', [(False, False), (True, False), (True, True)])
+async def test_raw_bias_shadow_excludes_only_selected_mtg_stage_even_during_error_fallback(hass, enabled, mtg_failure):
+    base, entry = instance(hass, enabled=enabled, export=True)
+    await base.async_close()
+    site = replace(base.site, strings=(*base.site.strings, StringConfig('s-ac', 'ac', 5, 30, 180)),
+                   inverters=(*base.site.inverters, InverterConfig('ac', 5)))
+    hass.config_entries.async_update_entry(entry, data={'site': site.to_dict()})
+    active = AdaptiveSolarCoordinator(hass, entry, site, base.client)
+
+    class Bias:
+        status = {}
+        evaluated_at = NOW
+
+        def __init__(self, **kwargs):
+            pass
+
+        def fit(self, samples, now):
+            pass
+
+        def predict(self, inverter, features, baseline, cap):
+            return SimpleNamespace(status='shadow_bias_candidate', power_w=min(cap, baseline * .9))
+
+    p1, p2, p3 = physics_seams()
+    with freeze_time(NOW, real_asyncio=True), p1, p2, p3, patch(
+            'custom_components.adaptive_solar.coordinator.EarlyBiasShadow', Bias):
+        put_handoff(hass)
+        sources(hass)
+        try:
+            if mtg_failure:
+                with patch.object(active, '_calculate_mtg', side_effect=ValueError('synthetic failure')):
+                    result = await active._async_update_data()
+                assert active.mtg_shade_status['active_phase'] == 'original_raw_error_fallback'
+            else:
+                result = await active._async_update_data()
+            expected = {'ac'} if enabled else {'ac', 'dc'}
+            assert {p.inverter_id for p in active._shadow_archive_pending} == expected
+            assert {p.inverter_id for p in result.points} == {'ac', 'dc'}
+            exclusions = {'dc': 'active_mtg_baseline_not_raw_shadow_qualified'} if enabled else {}
+            assert active.bias_shadow_status.get('excluded_inverters', {}) == exclusions
+            active.async_commit_setup()
+            events = (await active.export.page())['page']['events']
+            issued, = [hydrate_forecast(e, events) for e in events if e['kind'] == 'forecast_issued']
+            shadow = issued['payload']['early_bias_shadow']
+            assert {p['inverter_id'] for p in shadow['points']} == expected
+            assert shadow['status'].get('excluded_inverters', {}) == exclusions
+            # The native comparison caller receives the same qualified subset;
+            # its daily receipt policy may then retain a missing/partial arm.
+            captured = {}
+            active._comparison_archive = SimpleNamespace(snapshots=(), capture=lambda arms, **kw: captured.update(arms))
+            active._schedule_comparison_save = lambda: None
+            active._capture_comparison(result, received_at=NOW)
+            assert {p.inverter_id for p in captured['shadow:early_bias']} == expected
+            assert captured['adaptive'] == result.points
+            assert {row['inverter_id'] for row in active.archive} == {'ac', 'dc'}
+        finally:
+            await active.async_close()
 
 
 async def test_native_probatio_dependency_loads_flow_and_three_service_schemas(hass, enable_custom_integrations):

@@ -84,6 +84,18 @@ in Diagnosen partiell. Der externe Recorder-Qualitätsadapter bleibt für vollst
 Stunden ausdrücklich vollständigkeitsstreng; neue Teilstützung ist keine
 automatische positive Quellenqualifikation.
 
+Die Teilstützung ist eine **bedingte Näherung**, kein nachgewiesenes vollständiges
+physisches Stundenmittel. Eine einzelne archivierte Prognosezelle enthält nur
+ihr ursprüngliches konstantes Intervallmittel. Dessen Integration über den
+gemessenen Support liefert dieselbe Baseline; eine unbekannte feinere
+Prognosekurve wird nicht rekonstruiert. Originalfeatures und Zellmittelpunkt-Lead
+bleiben bei regulären Zellen erhalten. Istleistung und Lerngewichte verwenden
+dagegen ausschließlich gemessene Sekunden und ganze Energiedeltas. Bei
+nichtzufälligen Ausfällen an steilen Sonnenrändern kann daher Samplingbias
+verbleiben. Die Supportgates begrenzen Fehlzeit, beweisen aber weder Biasfreiheit
+noch eine Verbesserung des Residualmodells. Mehrere Originalzellen in einem
+verschobenen Endpunktfenster benötigen weiterhin ihre Supportgewichtung.
+
 ## Konflikte vor der Auswahl von Zielteilen
 
 Ab 0.2.22: Bereits `TrainingSample` verlangt

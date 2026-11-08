@@ -1842,6 +1842,11 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 bias_status = {"policy": "early-bias-shadow-v1", "operational_use": False,
                                "fit_error": None, "fit_evaluated_at": bias.evaluated_at, "learning": bias.status}
                 for point in result.points:
+                    if self._mtg_enabled and point.inverter_id == self._mtg_options["inverter_id"]:
+                        # This optional candidate is fit on RAW originals, not
+                        # the selected stage's independent MTG baseline. Keep
+                        # it missing rather than publish a falsely paired arm.
+                        continue
                     prediction = bias.predict(point.inverter_id, point.features, point.baseline_w,
                                               output_caps[point.inverter_id])
                     if prediction.status == "shadow_bias_candidate":
@@ -1849,8 +1854,11 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             except Exception as err:  # An optional shadow cannot change published output.
                 bias, bias_signature, candidate_points = None, None, []
                 bias_status = {"policy": "early-bias-shadow-v1", "operational_use": False,
-                               "fit_error": type(err).__name__, "learning": {}}
+                                "fit_error": type(err).__name__, "learning": {}}
                 _LOGGER.warning("Bias shadow failed: %s", type(err).__name__)
+            if self._mtg_enabled:
+                bias_status["excluded_inverters"] = {
+                    self._mtg_options["inverter_id"]: "active_mtg_baseline_not_raw_shadow_qualified"}
             raw_result = result
             mtg_state = None
             mtg_evidence = None

@@ -193,6 +193,16 @@ Der Leistungs-Nowcast addiert eine kurze abklingende Restleistungskorrektur nur 
 
 Momentanreferenz: Original-NWP-Strahlungsmittel mit [Ineichen-Klarhimmelform](https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.clearsky.ineichen.html)/Achtpunkt-Gaussquadratur normalisieren, String-/Stufenphysik am echten Power-Messzeitpunkt rechnen. Das ist eine Wolkenpersistenz-Approximation, keine gemessene Feinauflösung/neues Ausgaberaster. Frische Vorstundenproben bleiben nutzbar; fehlende Quellintervalle/Kohorten werden nicht verlängert. Gleichzeitige GHI gegen **dieselbe Momentanapproximation**, nicht den gedämpften zukünftigen Zellgain abgleichen, um Wetterfehler nicht doppelt zu korrigieren. Nichtvergleichbarer Physik-/ML-Status oder unterschiedliche belegte Lernunterstützung sperren die Zusatzkorrektur; unplausible Referenzen liefern kein Residual. Beide Korrekturintegrale durch echte Ausgabezelllänge teilen: zehn Restminuten sind keine Stunde.
 
+Der bestehende Powerpfad verwendet ausdrücklich **Blend 0,5** und unabhängig
+davon **Zeitkonstante 0,75 Stunden**, bei maximal drei Stunden Horizont. Der
+Blend ist nicht Teil der Integrationsdauer: Für frisches begrenztes Residuum
+`r` Watt und ungeclippten aktiven Support `[0,T]` Stunden beträgt die Zusatzenergie
+`0.5 * r * 0.75 * (1 - exp(-T/0.75)) / 1000` kWh. Beobachtungsalter,
+Horizont-/Ausgangsgrenzen und weitere Zulassungsgates gelten zusätzlich.
+Der separate GHI-Gain hat einen anderen Vertrag; dessen volle Integration
+verlangt keine Verdopplung des Powerblends. Die Parameterwahl ist keine
+empirisch nachgewiesene Optimierung.
+
 ### Lernen und Archiv
 
 Bei zusätzlichen Endpunktfenstern aggregiert `core/measurement.py` den

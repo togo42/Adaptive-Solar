@@ -62,6 +62,17 @@ Die Begrenzung gilt auch am exakten Grenzzeitpunkt. Es werden weder neue
 Wetterintervalle erzeugt noch Empfangszeiten aktualisiert. Der Prognosekern
 prüft das Wetteralter zusätzlich bei seiner eigenen Ausgabezeit.
 
+Dies ist keine pauschale Trainings- oder Benchmarkausschlusspolicy für alle
+älteren, damals tatsächlich bekannten Trajektorien. Vergleichsarchiv und
+Originalexport behalten deren ursprüngliche Wetterreceipts; reale degradierte
+Ausgaben bleiben Teil der tatsächlich gelieferten operativen Politik. Im
+kompakten Lernarchiv/-vektor fehlen dagegen eigene Wetteralters-/Cachemerkmale.
+Ein älterer und ein frischerer Lauf mit denselben Zahlen können dort dieselben
+Features haben. Diese fehlende Alterskonditionierung ist eine Diagnose- und
+Modellierungsgrenze, kein Nachweis von Biasfreiheit oder höherer Prognosegüte.
+Neue Altersmodelle oder Ausschlussregeln benötigen einen eigenen expliziten
+Feature-/Validierungsvertrag; Legacyzeilen erhalten keine erfundene Provenienz.
+
 Ein einzelnes fehlerhaftes Mitglied blockiert verfügbare Mitglieder nicht.
 Wenn weder ein erfolgreicher Abruf noch ein zulässiger Cache verfügbar ist,
 scheitert der Wetterlauf ausdrücklich. Der letzte Abruffehler bleibt auch bei

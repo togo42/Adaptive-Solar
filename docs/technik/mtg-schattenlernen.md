@@ -93,6 +93,15 @@ Residualmodell und Leistungs-Nowcast bewusst nicht auf die neue Schattenbaseline
 bisherigen operativen Pfad. Diese Änderung der aktiven Baseline ist sichtbar,
 nicht als reine Diagnose getarnt.
 
+Der optionale RAW-`early_bias`-Shadow ist für die ausgewählte Stufe während
+aktiviertem MTG ausdrücklich ausgesetzt, auch im einzelnen RAW-Fehlerfallback.
+Seine RAW-Fitbasis ist nicht für die neue MTG-Baseline qualifiziert. Status und
+Originalexport nennen den Ausschluss unter `excluded_inverters`; der tägliche
+Vergleichsarm bleibt für diese Stufe fehlend statt eine RAW-Kandidatenkurve mit
+der operativen MTG-Kurve als Paar auszugeben. Andere Stufen und ausgeschaltetes
+MTG behalten ihren bisherigen Shadow. Die drei eigenen MTG-Kontrollarme bleiben
+unverändert; es werden keine RAW-Residuals oder Biasmodelle auf MTG übertragen.
+
 Die GHI-Definitionen haben bewusst verschiedene Aufgaben: korrigierte GHI nur
 für die momentane Transmissionsaufnahme (Clearness und P0/P1), unveränderte
 lokale Roh-GHI für den zeitlich abklingenden operativen GHI-Nowcast. Die
