@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -72,7 +73,35 @@ def event(site, base=None, *, receipt=T, sequence=1):
 
 def plan():
     return {"schema": cli.PLAN_SCHEMA, "as_of": (T + timedelta(days=2)).isoformat(),
-            "origins": [{"cutoff": T.isoformat(), "inverter_id": "i"}]}
+             "origins": [{"cutoff": T.isoformat(), "inverter_id": "i"}]}
+
+
+def fresh_cli_test(request, tmp_path):
+    """Run source-identical tests with CLI bound before pytest/core collection.
+
+    No product flags, reloading or attestations are changed. The child must
+    genuinely pass one non-skipped test under the ordinary main() contract.
+    """
+    if not cli.PREIMPORTED_IMPLEMENTATIONS:
+        return False
+    child = tmp_path / "fresh-cli"
+    child.mkdir()
+    code = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from scripts import compare_satellite_nowcast as cli
+assert not cli.PREIMPORTED_IMPLEMENTATIONS
+import pytest
+raise SystemExit(pytest.main(sys.argv[2:]))
+"""
+    run = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(cli.ROOT), request.node.nodeid, "-q",
+                          "-o", f"cache_dir={child / 'cache'}", f"--basetemp={child / 'tmp'}",
+                          f"--junitxml={child / 'tests.xml'}"], cwd=cli.ROOT, capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0, run.stdout + run.stderr
+    suites = ET.parse(child / "tests.xml").getroot().findall("testsuite")
+    assert {key: sum(int(s.attrib[key]) for s in suites) for key in ("tests", "errors", "failures", "skipped")} == {
+        "tests": 1, "errors": 0, "failures": 0, "skipped": 0}
+    return True
 
 
 def test_agreement_is_neutral_not_a_second_nwp_gain(site, geometry):
@@ -442,7 +471,9 @@ def test_existing_collector_adapter_does_not_backdate_failure_completion(site):
         cli.satellite_attempts([capture], site, reader)
 
 
-def test_cli_runs_empty_prospective_schedule_and_protects_existing_output(tmp_path, site, monkeypatch):
+def test_cli_runs_empty_prospective_schedule_and_protects_existing_output(tmp_path, site, monkeypatch, request):
+    if fresh_cli_test(request, tmp_path):
+        return
     originals = tmp_path / "originals"
     originals.mkdir()
     study = tmp_path / "study/scripts"
@@ -477,7 +508,9 @@ def test_cli_runs_empty_prospective_schedule_and_protects_existing_output(tmp_pa
 @pytest.mark.parametrize("change_during_read", [False, True])
 @pytest.mark.parametrize("source_kind", ["live", "export"])
 def test_satellite_cli_binds_original_bytes_and_rejects_input_drift(tmp_path, site, monkeypatch,
-                                                                  change_during_read, source_kind):
+                                                                  change_during_read, source_kind, request):
+    if fresh_cli_test(request, tmp_path):
+        return
     originals = tmp_path / "originals"
     originals.mkdir()
     study = tmp_path / "study/scripts"
@@ -584,7 +617,9 @@ def scored_cli_case(tmp_path):
 
 
 @pytest.mark.parametrize("change", ["stable", "append", "replace"])
-def test_cli_actual_hash_binds_exact_normalized_snapshot_and_rejects_drift(tmp_path, monkeypatch, geometry, change):
+def test_cli_actual_hash_binds_exact_normalized_snapshot_and_rejects_drift(tmp_path, monkeypatch, geometry, change, request):
+    if fresh_cli_test(request, tmp_path):
+        return
     case = scored_cli_case(tmp_path)
     monkeypatch.setattr(cli, "load_satellite", lambda *_: [])
     real_compare, observed = cli.compare, []
@@ -632,26 +667,26 @@ def test_cli_actual_hash_binds_exact_normalized_snapshot_and_rejects_drift(tmp_p
 
 
 @pytest.mark.parametrize("extra", [0, 1])
-def test_cli_actual_snapshot_read_is_bounded_before_normalization(tmp_path, monkeypatch, geometry, extra):
+def test_cli_actual_snapshot_read_is_bounded_before_normalization(tmp_path, monkeypatch, geometry, extra, request):
+    if fresh_cli_test(request, tmp_path):
+        return
     case = scored_cli_case(tmp_path)
     monkeypatch.setattr(cli, "load_satellite", lambda *_: [])
     monkeypatch.setattr(cli, "MAX_INPUT", len(case.raw_a) - extra)
-    original, calls = cli.actual_records_from_captures, []
+    original, calls = cli.bounded_bytes, []
 
-    def normalize(*args, **kwargs):
-        calls.append(True)
-        return original(*args, **kwargs)
+    def bounded(path):
+        calls.append(path)
+        return original(path)
 
-    monkeypatch.setattr(cli, "actual_records_from_captures", normalize)
+    monkeypatch.setattr(cli, "bounded_bytes", bounded)
     assert cli.main(case.args) == (2 if extra else 0)
-    assert calls == ([] if extra else [True])
+    assert calls == [case.actuals] * (1 if extra else 2)
     assert case.output.exists() is not bool(extra)
 
 
-@pytest.mark.parametrize("change", ["stable", "script", "core", "helper", "component", *cli.STUDY_FILES,
-                                  "core_before_main", "parser_before_main", "parser_during_import"])
-def test_cli_code_pins_retain_used_bytes_and_reject_import_or_score_drift(tmp_path, change):
-    """A fresh real CLI imports real synthetic study modules, never HTTP/HA."""
+def isolated_cli_case(tmp_path):
+    """Full source-identical runtime and real synthetic study modules."""
     case = scored_cli_case(tmp_path)
     runtime = tmp_path / "runtime"
     component = cli.ROOT / "custom_components/adaptive_solar"
@@ -682,6 +717,15 @@ def test_cli_code_pins_retain_used_bytes_and_reject_import_or_score_drift(tmp_pa
         "from scripts.collect_irradiance_sources import FIELDS, ENDPOINT\n"
         f"SCHEMA = {reader.SCHEMA!r}\n"
         "def normalize_satellite(raw, *args):\n    return json.loads(raw)\n")
+    return case, runtime
+
+
+@pytest.mark.parametrize("change", ["stable", "script", "core", "helper", "component", *cli.STUDY_FILES,
+                                  "core_before_main", "parser_before_main", "parser_during_import"])
+def test_cli_code_pins_retain_used_bytes_and_reject_import_or_score_drift(tmp_path, change):
+    """A fresh real CLI imports real synthetic study modules, never HTTP/HA."""
+    case, runtime = isolated_cli_case(tmp_path)
+    scripts = case.study / "scripts"
     if change == "parser_during_import":
         with (scripts / "collect_irradiance_live.py").open("a") as stream:
             stream.write("from pathlib import Path\np = Path(__file__)\np.write_bytes(p.read_bytes() + b'\\n# changed during import\\n')\n")
@@ -725,3 +769,184 @@ raise SystemExit(cli.main(argv))
         assert report["study_parser_sha256"]["collect_irradiance_live.py"] == before
         assert report["core_sha256"] == report["comparison_code_sha256"]["custom_components/adaptive_solar/core/satellite_nowcast.py"]
         assert report["input_sha256"]["actual_captures"] == hashlib.sha256(case.raw_a).hexdigest()
+
+
+LOCAL_PREIMPORT_MODULES = ["scripts.capture_actuals", "scripts.replay_paths",
+    "custom_components.adaptive_solar.archive_export", *[
+        "custom_components.adaptive_solar.core" + ("" if p.stem == "__init__" else "." + p.stem)
+        for p in sorted((cli.ROOT / "custom_components/adaptive_solar/core").glob("*.py"))]]
+
+
+def run_cli_probe(case, runtime, code, *extra):
+    return subprocess.run([sys.executable, "-I", "-B", "-c", code, str(runtime), json.dumps(case.args), *extra],
+                          capture_output=True, text=True, timeout=30)
+
+
+@pytest.mark.parametrize("module_name", LOCAL_PREIMPORT_MODULES)
+@pytest.mark.parametrize("drift", [False, True])
+def test_all_local_preimports_require_fresh_cli_even_without_disk_drift(tmp_path, module_name, drift):
+    case, runtime = isolated_cli_case(tmp_path)
+    code = """
+import importlib, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+name, drift = sys.argv[3], sys.argv[4] == 'True'
+loaded = importlib.import_module(name)
+if drift:
+    function = {'scripts.capture_actuals': 'actual_records_from_captures',
+                'scripts.replay_paths': 'validate_output',
+                'custom_components.adaptive_solar.archive_export': 'software_provenance',
+                'custom_components.adaptive_solar.core.satellite_nowcast': 'future_windows'}.get(name, '_new_revision')
+    path = Path(loaded.__file__)
+    path.write_bytes(path.read_bytes() + ('\\ndef ' + function + '(*a, **k):\\n    raise ValueError("new B")\\n').encode())
+from scripts import compare_satellite_nowcast as cli
+assert name in cli.PREIMPORTED_IMPLEMENTATIONS
+raise SystemExit(cli.main(json.loads(sys.argv[2])))
+"""
+    run = run_cli_probe(case, runtime, code, module_name, str(drift))
+    assert run.returncode == 2 and "requires a fresh CLI process" in run.stderr, run.stdout + run.stderr
+    assert not case.output.exists()
+
+
+@pytest.mark.parametrize("relative", ["scripts/replay_paths.py", "scripts/capture_actuals.py",
+    "custom_components/adaptive_solar/archive_export.py", "scripts/compare_satellite_nowcast.py"])
+@pytest.mark.parametrize("drift", [False, True])
+def test_preimport_alias_is_detected_by_file_and_spec_origin(tmp_path, relative, drift):
+    case, runtime = isolated_cli_case(tmp_path)
+    code = """
+import importlib.util, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+path = Path(sys.argv[1]) / sys.argv[3]
+spec = importlib.util.spec_from_file_location('unbound_alias', path)
+module = importlib.util.module_from_spec(spec)
+sys.modules['unbound_alias'] = module
+spec.loader.exec_module(module)
+if sys.argv[4] == 'True':
+    path.write_bytes(path.read_bytes() + b'\\ndef _new_revision(*a, **k):\\n    raise ValueError("B")\\n')
+from scripts import compare_satellite_nowcast as cli
+assert 'unbound_alias' in cli.PREIMPORTED_IMPLEMENTATIONS
+raise SystemExit(cli.main(json.loads(sys.argv[2])))
+"""
+    run = run_cli_probe(case, runtime, code, relative, str(drift))
+    assert run.returncode == 2 and "requires a fresh CLI process" in run.stderr, run.stdout + run.stderr
+    assert not case.output.exists()
+
+
+@pytest.mark.parametrize("scenario", ["foreign_before", "foreign_after", "same_origin_new_instance", "alias_after",
+                                     "foreign_export_core", "foreign_export_helper", "foreign_export_component", "foreign_export_paths"])
+def test_dependency_origins_cache_instances_and_export_owners_are_bound(tmp_path, scenario):
+    case, runtime = isolated_cli_case(tmp_path)
+    code = """
+import importlib.util, json, shutil, sys
+from pathlib import Path
+root = Path(sys.argv[1]); sys.path.insert(0, str(root))
+scenario = sys.argv[3]
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+foreign = root.parent / 'foreign.py'
+if scenario == 'foreign_before':
+    shutil.copyfile(root / 'scripts/replay_paths.py', foreign)
+    load('scripts.replay_paths', foreign)
+elif scenario.startswith('foreign_export_'):
+    relative, function = {
+      'foreign_export_core': ('custom_components/adaptive_solar/core/satellite_nowcast.py', 'future_windows'),
+      'foreign_export_helper': ('scripts/capture_actuals.py', 'actual_records_from_captures'),
+      'foreign_export_component': ('custom_components/adaptive_solar/archive_export.py', 'software_provenance'),
+      'foreign_export_paths': ('scripts/replay_paths.py', 'validate_output')}[scenario]
+    foreign.write_text('def '+function+'(*a, **k):\\n    raise ValueError("foreign implementation")\\n')
+    load('foreign_dependency', foreign)
+    path = root / relative
+    path.write_text(path.read_text() + '\\nfrom foreign_dependency import '+function+'\\n')
+from scripts import compare_satellite_nowcast as cli
+if scenario not in {'foreign_before'}:
+    assert not cli.PREIMPORTED_IMPLEMENTATIONS
+if scenario == 'foreign_after':
+    shutil.copyfile(root / 'scripts/replay_paths.py', foreign)
+    load('scripts.replay_paths', foreign)
+elif scenario == 'same_origin_new_instance':
+    load('scripts.replay_paths', root / 'scripts/replay_paths.py')
+elif scenario == 'alias_after':
+    load('late_alias', root / 'scripts/replay_paths.py')
+raise SystemExit(cli.main(json.loads(sys.argv[2])))
+"""
+    run = run_cli_probe(case, runtime, code, scenario)
+    assert run.returncode == 2 and "requires a fresh CLI process" in run.stderr, run.stdout + run.stderr
+    assert not case.output.exists()
+
+
+@pytest.mark.parametrize("name", cli.STUDY_FILES)
+def test_preimported_study_alias_is_not_recertified(tmp_path, name):
+    case, runtime = isolated_cli_case(tmp_path)
+    code = """
+import importlib.util, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+argv = json.loads(sys.argv[2]); study = Path(argv[argv.index('--study-checkout')+1])
+sys.path.append(str(study))
+spec = importlib.util.spec_from_file_location('study_alias', study / 'scripts' / sys.argv[3])
+module = importlib.util.module_from_spec(spec); sys.modules['study_alias'] = module
+spec.loader.exec_module(module)
+from scripts import compare_satellite_nowcast as cli
+assert not cli.PREIMPORTED_IMPLEMENTATIONS
+raise SystemExit(cli.main(argv))
+"""
+    run = run_cli_probe(case, runtime, code, name)
+    assert run.returncode == 2 and "requires a fresh CLI process" in run.stderr, run.stdout + run.stderr
+    assert not case.output.exists()
+
+
+@pytest.mark.parametrize("mode", ["script", "twice"])
+def test_genuine_fresh_cli_and_two_trusted_main_calls_keep_three_real_pairs(tmp_path, mode):
+    case, runtime = isolated_cli_case(tmp_path)
+    if mode == "script":
+        run = subprocess.run([sys.executable, "-I", "-B", str(runtime / "scripts/compare_satellite_nowcast.py"), *case.args],
+                             capture_output=True, text=True, timeout=30)
+    else:
+        code = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from scripts import compare_satellite_nowcast as cli
+assert not cli.PREIMPORTED_IMPLEMENTATIONS
+argv = json.loads(sys.argv[2]); output = Path(argv[-1])
+assert cli.main(argv) == 0
+argv[-1] = str(output.with_name('second.json'))
+assert cli.main(argv) == 0
+first, second = (json.loads(p.read_bytes()) for p in (output, Path(argv[-1])))
+assert first['tasks'] == second['tasks'] and first['strata'] == second['strata']
+"""
+        run = run_cli_probe(case, runtime, code)
+    assert run.returncode == 0, run.stdout + run.stderr
+    report = json.loads(case.output.read_bytes())
+    assert sum(bool(t["metrics"]["baseline"]["count"]) for t in report["tasks"]) == 3
+    assert report["input_sha256"]["actual_captures"] == hashlib.sha256(case.raw_a).hexdigest()
+
+
+def test_preloaded_pure_archive_and_monitor_api_remain_usable(tmp_path):
+    from tests.test_mtg_monitor import inputs
+
+    case, runtime = isolated_cli_case(tmp_path)
+    shutil.copyfile(cli.ROOT / "scripts/monitor_mtg_shade.py", runtime / "scripts/monitor_mtg_shade.py")
+    code = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from scripts.monitor_mtg_shade import monitor
+from scripts import compare_satellite_nowcast as cli
+assert cli.PREIMPORTED_IMPLEMENTATIONS
+argv = json.loads(sys.argv[2])
+assert len(cli.forecast_events(Path(argv[argv.index('--forecast-originals')+1]), 'synthetic')) == 1
+assert cli.read_json(Path(argv[0]))['origins']
+plan, events, measured = json.loads(sys.argv[3])
+report = monitor(plan, events, measured)
+assert report['support_groups']['partial']['paired_tasks'] == 1
+assert cli.main(argv) == 2
+"""
+    run = run_cli_probe(case, runtime, code, json.dumps(inputs()))
+    assert run.returncode == 0 and "requires a fresh CLI process" in run.stderr, run.stdout + run.stderr
+    assert not case.output.exists()

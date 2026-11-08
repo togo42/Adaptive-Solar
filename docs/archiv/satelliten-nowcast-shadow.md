@@ -180,13 +180,32 @@ Archivauswahl. Qualitätsmasken, Prüf-/Empfangszeiten und Quellenreceipts werde
 dabei weder geändert noch zurückdatiert.
 
 Die CLI friert ihre Skript-, Komponenten- und Hilfsquellenpins **vor** dem
-Import der Vergleichs-/Normalisierungsimplementierung ein. Auch
+ersten von ihr kontrollierten Import der Vergleichs-/Normalisierungsimplementierung
+ein. **Aktuelle Dateien belegen keine zuvor bereits geladenen Module.** Deshalb
+verweigert `main()` bei solchen lokalen Vorimporten ausdrücklich mit
+`requires a fresh CLI process` die Auswertung, auch ohne sichtbare Dateidrift.
+Dies geschieht vor Nutzung des lokalen Ausgabeschutzes oder der Auswertung.
+Betroffen sind Integrations-/Coremodule und die beiden lokalen CLI-Helfer;
+auch anders benannte Modulaliase werden über Datei- und Spec-Ursprung erfasst.
+Importursprünge, gebundene Modulinstanzen und die Eigentümer der unmittelbar
+aufgerufenen Implementierungen werden vor Nutzung/Veröffentlichung geprüft.
+Eine fremde Quelle oder Reexport-/Cacheumbindung wird nicht stillschweigend
+als Code des gepinnten Baums bescheinigt. Es gibt weder ungeprüftes Reload noch
+Ähnlichkeitsheuristiken über kompilierte Codeobjekte.
+
+Die Sperre ist ein **`main()`-Vertrag**, kein allgemeines Importverbot:
+`read_json`, `forecast_events` und der Monitor bleiben als reine Funktionen
+importierbar und nutzbar. Ihre Verwendung ist keine CLI-Provenienzbescheinigung.
+Ein tatsächlich frischer Standalone-CLI-Prozess verarbeitet weiterhin volle
+Eingaben; zwei stabile `main()`-Aufrufe derselben zuerst vertrauenswürdig
+importierten CLI bleiben ebenfalls erlaubt. Auch
 `comparison_software` wird vor der Eingabeauswertung an diesen Stand gebunden;
 `comparison_code_sha256` nennt die einzelnen Dateipins einschließlich Manifest.
 Die drei Studienparserdateien werden vor ihrem Import gebunden und danach
 erneut geprüft. Ein bereits über die CLI importierter Parser behält seine
 ersten Pins; zuvor anderweitig ungepinnt importierte Studienmodule verlangen
-einen frischen CLI-Prozess. Quelländerungen während Import oder Berechnung
+einen frischen CLI-Prozess, einschließlich Datei-/Spec-Aliase und fremder
+Helperursprünge. Quelländerungen während Import oder Berechnung
 verhindern die Veröffentlichung, statt neue Dateibytes als ausgeführten alten
 Code zu bescheinigen. Plan-/Sitehashes bleiben kanonische Hashes der geparsten
 Werte, Forecasteventhashes binden die validierten eingelesenen Envelopes.
@@ -368,9 +387,46 @@ Prognoseparameter oder Scores. Es ist ein Implementierungsnachweis, kein
 empirischer Gütevorteil, keine neue externe Serienabnahme und keine
 produktive Freigabe.
 
-Lokale IF-001-Nachprüfung: **243 Tests bestanden, null Skips**, einschließlich
+Historische lokale IF-001-Nachprüfung, vor der IF-002-Korrektur:
+**243 Tests bestanden, null Skips**, einschließlich
 der **63** Satelliten-Shadowtests und bestehender Recorder-, Engine-, Evaluations-
 und Vergleichsarchivprüfungen. Der ursprüngliche integrierte IF-001-Gegentest
 besteht ebenfalls mit dem korrigierten CLI; seine alten negativen Originale
 bleiben erhalten. Ruff und Diffprüfung bestanden. Ein neuer unabhängiger
 Parent-/Integrationsreview und die gesamte neue externe Serie stehen noch aus.
+
+## 8. Nachtrag IF-002: ungebundene Vorimporte nicht neu bescheinigen
+
+Der weitere unabhängige Nachreview schloss IF-001, fand jedoch den Fall
+„Implementierung A importiert, Quelldatei wird B, erst dann CLI importiert“.
+Die bisherigen Diskpins hätten B bescheinigt, obwohl Python weiterhin A aus
+seinem Modulcache verwendete. Die neue explizite Fresh-CLI-Sperre schließt diese
+frühere Zeitgrenze; die alten negativen Revieworiginale bleiben erhalten.
+
+Die zusätzlichen Regressionen prüfen sämtliche Coremodule sowie
+`capture_actuals`, `replay_paths` und `archive_export` mit/ohne Dateidrift vor
+dem CLI-Erstimport. Hinzu kommen anders benannte Datei-/Spec-Aliase,
+Fremdursprünge, neu erzeugte Modulinstanzen und fremde Reexporte der tatsächlich
+aufgerufenen Abhängigkeiten. Die drei ursprünglichen Prozessgegenproben sind
+unverändert in frischen Belegkopien vor/nach der Korrektur ausgeführt.
+Positive Kontrollen verwenden vollständige Eingaben mit **drei tatsächlich
+gepaarten Kurzlead-Kurven**, einen echten Standalone-Prozess sowie zwei stabile
+Aufrufe derselben vertrauenswürdig zuerst importierten CLI. Der reine
+Originalreader und der Monitor bleiben auch im Vorimportkontext nutzbar.
+
+Die CLI-Tests werden nicht durch gelöschte Modulcaches, geänderte Produktflags,
+Fakeattestierungen oder eine Testfreigabe im Produktcode passend gemacht:
+Wo pytest bereits Coremodule geladen hat, wird derselbe Testquelltext in einem
+frischen Prozess ausgeführt, der die CLI **vor** pytest/Collection bindet.
+Der Kindlauf muss einen tatsächlich bestandenen, nicht übersprungenen Test
+nachweisen. Messbudget, Werte, Quellenzeiten und Forecast-/Auswahlpolitik sind
+unverändert. Das ist eine fokussierte Implementierungsprüfung, keine neue
+statistische Annahme, produktive Freigabe oder externe Serienabnahme.
+
+Lokale IF-002-Nachprüfung: **334 Tests bestanden, null Skips** — davon
+**141** Satelliten-/CLI-Tests und **193** Recorder-/Engine-/Evaluations-/Archiv-/
+Monitorkompatibilitätstests. Die unveränderten drei ursprünglichen
+Vorimport-Gegenproben und ihr stabiler Kontrollfall bestehen separat in frischen
+Belegkopien (**4 bestanden, null Skips**). Ruff und Diffprüfung bestanden.
+Die gezielte unabhängige Familienprüfung durch Parent/E und die spätere
+Gesamtserie bleiben eigene, noch ausstehende Nachweise.

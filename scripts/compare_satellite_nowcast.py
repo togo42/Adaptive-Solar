@@ -15,11 +15,13 @@ from datetime import timedelta
 import gzip
 import hashlib
 import importlib
+from importlib.machinery import ModuleSpec
 from io import StringIO
 import json
 from math import sqrt
 from pathlib import Path
 import sys
+from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -40,9 +42,50 @@ def local_code_pins():
     return {path.relative_to(ROOT).as_posix(): file_sha256(path) for path in sorted(paths)}
 
 
-# Pin before importing the comparison/normalization implementation, not after
-# scoring. A reused CLI module retains its first import's pins across runs.
+class FreshCLIRequired(ValueError):
+    """An import epoch/origin cannot be certified by reading current files."""
+
+
+def module_origins(module):
+    fields = vars(module) if isinstance(module, ModuleType) else {}
+    spec = fields.get("__spec__")
+    result = []
+    for value in (fields.get("__file__"), spec.origin if isinstance(spec, ModuleSpec) else None):
+        try:
+            result.append(Path(value).resolve() if isinstance(value, str) else None)
+        except (OSError, ValueError, RuntimeError):
+            result.append(None)
+    return tuple(result)
+
+
+def implementation_modules(expected, prefix=None):
+    """Include noncanonical aliases by file/spec origin, not just cache keys."""
+    paths = set(expected.values())
+    for name, module in list(sys.modules.items()):
+        if isinstance(module, ModuleType) and vars(module) is globals():
+            continue  # This CLI instance, including normal __main__ execution.
+        if (name in expected or prefix and (name == prefix or name.startswith(prefix + "."))
+                or any(origin in paths for origin in module_origins(module))):
+            yield name, module
+
+
+def validate_origins(expected, prefix=None):
+    for name, module in implementation_modules(expected, prefix):
+        spec = vars(module).get("__spec__") if isinstance(module, ModuleType) else None
+        if (name not in expected or not isinstance(spec, ModuleSpec) or spec.name != name
+                or vars(module).get("__name__") != name
+                or module_origins(module) != (expected[name], expected[name])):
+            raise FreshCLIRequired("Unexpected local implementation origin or alias")
+
+
+# Capture *before* importing implementations. Disk pins cannot attest modules
+# already present, even if their current files happen to match. Only main()
+# enforces this: the pure archive/monitor reader API remains importable.
 IMPORTED_CODE_PINS = local_code_pins()
+LOCAL_MODULE_FILES = {name.removesuffix("/__init__.py").removesuffix(".py").replace("/", "."): ROOT / name
+                      for name in IMPORTED_CODE_PINS if name.endswith(".py")}
+LOCAL_PREFIX = "custom_components.adaptive_solar"
+PREIMPORTED_IMPLEMENTATIONS = tuple(name for name, _ in implementation_modules(LOCAL_MODULE_FILES, LOCAL_PREFIX))
 
 from custom_components.adaptive_solar.archive_export import software_provenance  # noqa: E402
 from custom_components.adaptive_solar.core.archive import ArchiveStore, canonical_bytes  # noqa: E402
@@ -57,10 +100,37 @@ from custom_components.adaptive_solar.core.satellite_nowcast import (  # noqa: E
 from scripts.capture_actuals import actual_records_from_captures  # noqa: E402
 from scripts.replay_paths import validate_output  # noqa: E402
 
+IMPORTED_IMPLEMENTATIONS = dict(implementation_modules(LOCAL_MODULE_FILES, LOCAL_PREFIX))
 PLAN_SCHEMA = "satellite-nowcast-shadow-plan-v1"
 MAX_INPUT = 256 * 1024 * 1024
 STUDY_FILES = ("collect_irradiance_live.py", "collect_irradiance_sources.py", "irradiance_common.py")
 _STUDY_IMPORT_PINS = {}
+_STUDY_IMPORT_MODULES = {}
+
+
+def validate_implementations():
+    if PREIMPORTED_IMPLEMENTATIONS:
+        raise FreshCLIRequired("Local implementations were imported before the CLI's first binding")
+    validate_origins(LOCAL_MODULE_FILES, LOCAL_PREFIX)
+    if any(sys.modules.get(name) is not module for name, module in IMPORTED_IMPLEMENTATIONS.items()):
+        raise FreshCLIRequired("A bound local module instance was replaced")
+    # Validate direct dependency ownership/identity, not code-object similarity.
+    for module_name, names in (
+        (LOCAL_PREFIX + ".archive_export", ("software_provenance",)),
+        (LOCAL_PREFIX + ".core.archive", ("ArchiveStore", "canonical_bytes")),
+        (LOCAL_PREFIX + ".core.evaluation", ("ActualRecord", "EvaluationWindow", "ForecastRecord", "evaluate_forecasts")),
+        (LOCAL_PREFIX + ".core.models", ("Observation", "SiteConfig")),
+        (LOCAL_PREFIX + ".core.replay", ("hydrate_forecast", "result_from_json", "timestamp", "timed_record")),
+        (LOCAL_PREFIX + ".core.satellite_nowcast", ("SatelliteAttempt", "SatelliteCell", "future_windows", "shadow_forecast")),
+        ("scripts.capture_actuals", ("actual_records_from_captures",)),
+        ("scripts.replay_paths", ("validate_output",)),
+    ):
+        module = sys.modules.get(module_name)
+        for name in names:
+            value = globals()[name]
+            if (not isinstance(module, ModuleType) or vars(module).get(name) is not value
+                    or getattr(value, "__module__", None) != module_name):
+                raise FreshCLIRequired("Local dependency belongs to another implementation")
 
 
 def bounded_bytes(path):
@@ -109,23 +179,42 @@ def forecast_events(originals, source):
     return [hydrate_forecast(event, events) for event in events if event["kind"] == "forecast_issued"]
 
 
+def validate_study_implementations(checkout):
+    expected = {"scripts." + name.removesuffix(".py"): checkout / "scripts" / name for name in STUDY_FILES}
+    validate_origins(expected)
+    if any(sys.modules.get(name) is not module for name, module in _STUDY_IMPORT_MODULES.get(checkout, {}).items()):
+        raise FreshCLIRequired("A bound study module instance was replaced")
+    module = sys.modules.get("scripts.collect_irradiance_live")
+    for name in ("digest", "validate_config", "normalize_satellite"):
+        function = getattr(module, name, None)
+        owner = sys.modules.get(getattr(function, "__module__", None))
+        if (getattr(function, "__module__", None) not in expected or not isinstance(owner, ModuleType)
+                or vars(owner).get(getattr(function, "__name__", None)) is not function):
+            raise FreshCLIRequired("Study dependency belongs to another implementation")
+
+
 def study_reader(checkout):
     """Import the EXISTING read-only parser, never copy/start another collector."""
     checkout = checkout.resolve()
     pins = study_code_pins(checkout)
+    expected = {"scripts." + name.removesuffix(".py"): checkout / "scripts" / name for name in STUDY_FILES}
     previous = _STUDY_IMPORT_PINS.get(checkout)
     if previous is not None and previous != pins:
         raise ValueError("Study code changed since its first import")
-    if previous is None and any("scripts." + name.removesuffix(".py") in sys.modules for name in STUDY_FILES):
-        raise ValueError("Previously unpinned study imports require a fresh CLI process")
+    if previous is None and any(implementation_modules(expected)):
+        raise FreshCLIRequired("Previously unpinned study implementations or aliases")
+    if any(sys.modules.get(name) is not module for name, module in _STUDY_IMPORT_MODULES.get(checkout, {}).items()):
+        raise FreshCLIRequired("A bound study module instance was replaced")
     sys.dont_write_bytecode = True  # The study checkout is explicitly read-only.
     sys.path.append(str(checkout))
     module = importlib.import_module("scripts.collect_irradiance_live")
     if Path(module.__file__).resolve() != checkout / "scripts/collect_irradiance_live.py":
         raise ValueError("Unexpected study collector import location")
+    validate_study_implementations(checkout)
     if study_code_pins(checkout) != pins:
         raise ValueError("Study code changed during import")
     _STUDY_IMPORT_PINS[checkout] = pins
+    _STUDY_IMPORT_MODULES[checkout] = {name: sys.modules[name] for name in expected if name in sys.modules}
     return module
 
 
@@ -317,6 +406,7 @@ def main(argv=None):
     inputs = (args.plan, args.site_json, args.forecast_originals, args.study_checkout,
               args.satellite_live_root, args.satellite_export, args.actual_captures, Path(__file__))
     try:
+        validate_implementations()  # Before using even the local output validator.
         validate_output(args.output, args.forecast_originals, inputs)
         for directory in (args.study_checkout, args.satellite_live_root):
             if directory is not None:
@@ -369,12 +459,18 @@ def main(argv=None):
         if (local_code_pins() != IMPORTED_CODE_PINS or study_code_pins(args.study_checkout) != parser_pins
                 or _STUDY_IMPORT_PINS.get(args.study_checkout.resolve(), parser_pins) != parser_pins):
             raise ValueError("Comparison or study code changed during comparison")
+        validate_implementations()
+        if args.study_checkout.resolve() in _STUDY_IMPORT_MODULES:
+            validate_study_implementations(args.study_checkout.resolve())
         args.output.parent.mkdir(parents=True, exist_ok=True)
         # Exclusive creation also closes the existing-output race; never replace.
         with args.output.open("x", encoding="utf-8") as stream:
             stream.write(body)
         print(json.dumps({"planned_tasks": len(report["tasks"]), "accuracy_claim": "none"}))
         return 0
+    except FreshCLIRequired:
+        print("Shadow comparison requires a fresh CLI process: unbound local implementation imports/origins.", file=sys.stderr)
+        return 2
     except (ValueError, OSError, KeyError, TypeError, ImportError) as error:
         print(f"Shadow comparison failed ({type(error).__name__}); verify private inputs.", file=sys.stderr)
         return 2
