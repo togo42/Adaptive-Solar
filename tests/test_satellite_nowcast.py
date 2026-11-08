@@ -7,6 +7,7 @@ import gzip
 import hashlib
 import json
 from math import exp
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -468,3 +469,69 @@ def test_cli_runs_empty_prospective_schedule_and_protects_existing_output(tmp_pa
     args[-1] = str(originals / "report.json")
     assert cli.main(args) == 2
     assert not (originals / "report.json").exists()
+
+
+@pytest.mark.parametrize("change_during_read", [False, True])
+@pytest.mark.parametrize("source_kind", ["live", "export"])
+def test_satellite_cli_binds_original_bytes_and_rejects_input_drift(tmp_path, site, monkeypatch,
+                                                                  change_during_read, source_kind):
+    originals = tmp_path / "originals"
+    originals.mkdir()
+    study = tmp_path / "study/scripts"
+    study.mkdir(parents=True)
+    for name in ("collect_irradiance_live.py", "collect_irradiance_sources.py", "irradiance_common.py"):
+        (study / name).write_text("# synthetic parser hash fixture\n")
+    plan_path, site_path = tmp_path / "plan.json", tmp_path / "site.json"
+    plan_path.write_text(json.dumps(plan()))
+    site_path.write_text(json.dumps(site.to_dict()))
+    actuals, live = tmp_path / "actuals.jsonl", tmp_path / "live"
+    actuals.write_text("")
+    path = live / "captures/day/same-name.json.gz" if source_kind == "live" else tmp_path / "satellite-export.json.gz"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    capture, reader = satellite_capture_fixture(site)
+    normalize = reader.normalize_satellite
+
+    def save():
+        value = capture if source_kind == "live" else {"full_original_satellite_due_captures": [
+            {"original_capture": capture, "capture_sha256": reader.digest(capture)}]}
+        path.write_bytes(gzip.compress(json.dumps(value).encode(), mtime=0))
+
+    def normalization(*args):
+        value = normalize(*args)
+        if change_during_read:
+            capture["satellite"][0]["raw_body_base64"] = base64.b64encode(b'{"changed":true}').decode()
+            save()
+        return value
+
+    reader.read_capture = lambda path: json.loads(gzip.decompress(path.read_bytes()))
+    reader.normalize_satellite = normalization
+    monkeypatch.setattr(cli, "study_reader", lambda _: reader)
+    save()
+    output = tmp_path / "first-report.json"
+    args = [str(plan_path), "--site-json", str(site_path), "--forecast-originals", str(originals),
+            "--source", "test", "--study-checkout", str(study.parent),
+            "--satellite-live-root" if source_kind == "live" else "--satellite-export",
+            str(live if source_kind == "live" else path),
+            "--actual-captures", str(actuals), "--output", str(output)]
+    if change_during_read:
+        assert cli.main(args) == 2
+        assert not output.exists()
+        return
+    raw = path.read_bytes()
+    assert cli.main(args) == 0
+    first = json.loads(output.read_text())
+    inventory = [{"path": "captures/day/same-name.json.gz" if source_kind == "live" else path.name, "bytes": len(raw),
+                  "sha256": hashlib.sha256(raw).hexdigest()}]
+    # Same filename and normalized cells, different valid original HTTP body.
+    body = b'{"changed":true}'
+    capture["satellite"][0].update(raw_body_base64=base64.b64encode(body).decode(),
+                                    body_bytes=len(body), body_sha256=hashlib.sha256(body).hexdigest())
+    save()
+    args[-1] = str(tmp_path / "second-report.json")
+    assert cli.main(args) == 0
+    second = json.loads(Path(args[-1]).read_text())
+    assert second["input_sha256"]["satellite"] != first["input_sha256"]["satellite"]
+    assert first["satellite_input_files"] == inventory
+    assert first["input_sha256"]["satellite"] == (hashlib.sha256(canonical_bytes(inventory)).hexdigest()
+                                                  if source_kind == "live" else hashlib.sha256(raw).hexdigest())
+    assert path.read_bytes() != raw

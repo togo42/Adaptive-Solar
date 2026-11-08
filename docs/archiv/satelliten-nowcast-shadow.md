@@ -157,6 +157,15 @@ geplanten Tage/Stufen vorab aufführen:
 `--satellite-live-root`. Eingabearchive und Studiencheckout sind nur lesend;
 Berichte müssen außerhalb liegen und neu sein. Eingabe-/Skript-/Parserhashes
 und die lokale numerische Softwareprovenienz werden im Bericht gebunden.
+Für den Live-Eingang enthält `satellite_input_files` je Capture den relativen
+Pfad einschließlich Tagesordner, die Bytezahl und den frisch berechneten SHA256
+der vollständigen komprimierten Datei. `input_sha256.satellite` bindet die
+kanonische JSON-Liste dieser Einträge, nicht nur Dateinamen oder deklarierte
+Bodyhashes. Beim Export bleibt es der SHA256 der vollständigen Exportdatei.
+Beide Eingänge werden vor dem Lesen und erneut vor Veröffentlichung gehasht;
+geänderte Dateien oder ein veränderter Live-Dateibestand brechen den Lauf ohne
+Bericht ab. Das verlangt einen für die Auswertung eingefrorenen Eingang,
+nicht eine Dateisystemsperre gegen beliebige gleichzeitige Manipulationen.
 Der Befehl startet keine Sammlung und verdrahtet
 keinen Kandidaten mit der Integration.
 
@@ -215,7 +224,8 @@ Der Tail-Nachtrag trennt zusätzlich letzte vollständige Zelle derselben Antwor
 von unerlaubter Altantwortrettung, prüft Metadatenbindung, Null-Tail-Alterung und
 horizontale Partitionswidersprüche einschließlich teilweise fehlender Komponenten.
 
-Ausgeführt nach Tail-Nachtrag: **43 Verhaltenstests**, mit den bestehenden Engine-, Evaluations-
+Historischer Nachweis nach Tail-Nachtrag, vor der Werkzeugnachprüfung in Abschnitt 6:
+**43 Verhaltenstests**, mit den bestehenden Engine-, Evaluations-
 und Vergleichsarchivtests insgesamt **162 erfolgreich**, sowie Ruff auf den drei
 neuen Pythondateien. Ein zusätzlicher echter CLI-Probelauf gegen den vorhandenen
 Studienparser und alle 73 Satellitenversuche, aber mit ausdrücklich leerem
@@ -243,3 +253,68 @@ Originalantworten gegengeprüft, nicht durch einen neuen Verfügbarkeits- oder
 Lizenztest. Aktuell keine zusätzliche Quelle oder Bibliothek nötig. Der fehlende
 Beleg sind archivierte produktive GHI-Forecastkurven plus passende qualifizierte
 Istintervalle, nicht noch ein paralleler Satelliten-/HA-Collector.
+
+## 6. Getrennte MTG-Monitordiagnose und Qualitätsgates
+
+`scripts/monitor_mtg_shade.py` ist ein eigener lesender Dreiarmvergleich, kein
+Aufruf der Satellitenzusatzpolitik aus Abschnitt 2. Seine eingefrorenen Aufgaben
+vergleichen `no_profile`, `output_raw` und `output_mtg` auf demselben ausgewählten
+Support ganzer nativer Messdeltas. Fehlende Sekunden liefern weder Messenergie
+noch Messdauer; Messdeltas über einer Zielgrenze werden nicht zerschnitten.
+
+Der Bericht trennt unter `support_groups`:
+
+- `complete`: vollständige Aufgabenabdeckung;
+- `primary`: nach den Supportregeln nutzbare Aufgaben, einschließlich geeigneter
+  Teilstützung (ursprüngliches Ziel mindestens 30 Minuten, mindestens 92 %
+  Abdeckung, je Rand höchstens 180 Sekunden, einzelne Innenlücke höchstens
+  288 Sekunden durch die gemeinsame Supportbildung);
+- `partial`: alle gepaarten Aufgaben mit Teilstützung, auch unterhalb der
+  primären Supportgrenzen. Ihre Ergebnisse bleiben ausdrücklich erhalten.
+
+`complete` und `partial` zerlegen die gepaarten Aufgaben. `primary` überlappt
+beide Gruppen; die drei Zähler dürfen nicht addiert werden. Jede Gruppe nennt
+ihren eigenen Nenner, Gewinne/Verluste/Gleichstände gegen **beide** Referenzen,
+Energie-MAE/RMSE/Bias und dauergewichtete Fehler der nativen Stückmittel. Die
+Energiekennzahlen sind gleich je Aufgabe gewichtet, keine fehlende Vollenergie
+und keine statistische Annahmeprüfung. Es gibt keinen ungetrennten
+`comparisons`-Gesamtzähler mehr. Wiederholte oder überlappende Origins sind
+weiterhin keine unabhängigen Stichproben und keine zusätzliche physische
+Erzeugung; `statistical_acceptance=not_evaluated` bleibt unverändert.
+
+Der Capture muss bis `as_of` empfangen sein. Zusätzlich filtert der gemeinsame
+`MeasurementIndex` jedes native Stück mit späterem `observed_at` aus, auch nach
+Expansion koaleszierter Originale. Unabhängige rechtzeitig verfügbare Stücke
+bleiben auswertbar; `observation_not_yet_available` erhält den Ausschlussgrund.
+Der historische Evidenzschnitt von `qualify_actuals.py` datiert eine neue
+Qualitätsrevision nicht zurück: Der unveränderte Kern setzt `generated_at` und
+`validated_at` erst nach abgeschlossener Qualifikation auf die reale Prüfzeit.
+
+Das optionale native Qualitätsbackend bindet nun qualifizierte Paare aus
+`actual_quality.py` und `continuous_quality.py`. Die expliziten Projektionsgates
+prüfen den eingefrorenen Altstand **und** die aktuellen freigegebenen Hashes;
+der bestehende CI-Aufruf führt beide aus. Echte Backendtests vergleichen
+zusätzlich die aktuelle vollständige Ableitung einschließlich periodenweiter
+Konfigurationssperre mit Python. Nicht qualifizierte Fabrik-/Verbraucherpaare
+verwenden den ursprünglichen Pythonreader, ohne die Erweiterung zu laden oder
+opaque Proofs zu übernehmen (`unqualified_factory_contract`). Falsche Manifest-,
+Datei-, Binär- oder Runtimepins bleiben dagegen harte Fehler. Das qualifiziert
+keine neue Hostinstallation und verändert weder Rustkern noch Produktion.
+
+Die Helferprüfung ändert den dokumentierten lokalen täglichen Retentionstermin
+03:37 ausdrücklich nicht. Er ist von den periodischen UTC-Aufnahmen getrennt;
+die nativen Kalenderprüfungen erhalten seine 23-/25-Stunden-Abstände über beide
+DST-Wechsel ([Hostvertrag](archiv-host-installation.md#timer-und-erste-aufnahme)).
+Die Verhaltenstests für diese Abgrenzungen stehen in
+`tests/test_satellite_nowcast.py`, `tests/test_mtg_monitor.py`,
+`tests/test_qualify_actuals.py`, `tests/test_native_quality_backend.py`,
+`tests/test_archive_timer_calendars.py` und
+`rust/archive_probe/tests/test_projection.py`. Sie belegen Implementierungsregeln,
+keinen realen Prognosegewinn oder produktive Freigabe.
+
+Werkzeugnachprüfung am 08.11.2026: **446 bestandene Tests** einschließlich der
+zugehörigen kontinuierlichen Qualitäts-, Beobachtungs- und Hosttests sowie
+**46 bestandene explizite native Differential-/Projektionsprüfungen**, jeweils
+ohne Skips. Das echte optionale Nativebackend war gesetzt; Ruff und
+Abhängigkeitsprüfung bestanden. Das ist eine fokussierte lokale Prüfung,
+keine neue externe Gesamtserienabnahme und kein produktiver HA-Laufzeitnachweis.

@@ -157,6 +157,26 @@ def load_satellite(args, site):
     return satellite_attempts(captures, site, reader)
 
 
+def satellite_input_files(args):
+    """Recompute original byte pins, including paths relative to the live root."""
+    if args.satellite_live_root:
+        root = args.satellite_live_root
+        if not root.is_dir():
+            raise ValueError("Require existing satellite live root")
+        paths = sorted(root.glob("captures/*/*.json.gz"))
+    else:
+        root, paths = args.satellite_export.parent, [args.satellite_export]
+    result = []
+    for path in paths:
+        digest, size = hashlib.sha256(), 0
+        with path.open("rb") as stream:
+            while chunk := stream.read(1024 * 1024):
+                size += len(chunk)
+                digest.update(chunk)
+        result.append({"path": path.relative_to(root).as_posix(), "bytes": size, "sha256": digest.hexdigest()})
+    return result
+
+
 def compare(plan, site, events, attempts, actuals):
     if (plan.get("schema") != PLAN_SCHEMA or not isinstance(plan.get("origins"), list)
             or not 1 <= len(plan["origins"]) <= 4096):
@@ -261,6 +281,7 @@ def main(argv=None):
             raise ValueError("Output must be new; existing evidence is never replaced")
         plan, site = read_json(args.plan), SiteConfig.from_dict(read_json(args.site_json))
         events = forecast_events(args.forecast_originals, args.source)
+        satellite_files = satellite_input_files(args)
         attempts = load_satellite(args, site)
         if args.actual_captures.stat().st_size > MAX_INPUT:
             raise ValueError("Actual capture input exceeds byte budget")
@@ -286,14 +307,16 @@ def main(argv=None):
         report["script_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
         report["comparison_software"] = software_provenance()
         report["core_sha256"] = hashlib.sha256((ROOT / "custom_components/adaptive_solar/core/satellite_nowcast.py").read_bytes()).hexdigest()
+        report["satellite_input_files"] = satellite_files
         report["input_sha256"]["satellite"] = (
-            hashlib.sha256(args.satellite_export.read_bytes()).hexdigest() if args.satellite_export else
-            hashlib.sha256(canonical_bytes(sorted(path.name for path in
-                args.satellite_live_root.glob("captures/*/*.json.gz")))).hexdigest())
+            satellite_files[0]["sha256"] if args.satellite_export else
+            hashlib.sha256(canonical_bytes(satellite_files)).hexdigest())
         report["study_parser_sha256"] = {name: hashlib.sha256((args.study_checkout / "scripts" / name).read_bytes()).hexdigest()
                                          for name in ("collect_irradiance_live.py", "collect_irradiance_sources.py",
                                                       "irradiance_common.py")}
         body = json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n"
+        if satellite_input_files(args) != satellite_files:
+            raise ValueError("Satellite original files changed during comparison")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         # Exclusive creation also closes the existing-output race; never replace.
         with args.output.open("x", encoding="utf-8") as stream:

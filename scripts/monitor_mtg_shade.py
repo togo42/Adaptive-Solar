@@ -52,6 +52,31 @@ def _prediction(points, support):
             "power_rmse_w": math.sqrt(sum(error * error * seconds for error, seconds in weighted_errors) / duration)}
 
 
+def _summary(rows):
+    """Task-weighted descriptive energy errors, never a statistical acceptance."""
+    comparisons = {}
+    for reference in ("no_profile", "output_raw"):
+        differences = [abs(row["arms"]["output_mtg"]["energy_bias_kwh"])
+                       - abs(row["arms"][reference]["energy_bias_kwh"]) for row in rows]
+        comparisons[reference] = {"wins": sum(value < -1e-9 for value in differences),
+                                  "losses": sum(value > 1e-9 for value in differences),
+                                  "ties": sum(abs(value) <= 1e-9 for value in differences)}
+    scores = {}
+    duration = sum(row["measured_seconds"] for row in rows)
+    for name in ARMS:
+        errors = [row["arms"][name]["energy_bias_kwh"] for row in rows]
+        scores[name] = {
+            "task_energy_mae_kwh": sum(map(abs, errors)) / len(errors) if errors else None,
+            "task_energy_bias_kwh": sum(errors) / len(errors) if errors else None,
+            "task_energy_rmse_kwh": math.sqrt(sum(error ** 2 for error in errors) / len(errors)) if errors else None,
+            "power_mae_w": sum(row["arms"][name]["power_mae_w"] * row["measured_seconds"]
+                               for row in rows) / duration if duration else None,
+            "power_rmse_w": math.sqrt(sum(row["arms"][name]["power_rmse_w"] ** 2 * row["measured_seconds"]
+                                         for row in rows) / duration) if duration else None,
+        }
+    return {"paired_tasks": len(rows), "measured_seconds": duration, "comparisons": comparisons, "scores": scores}
+
+
 def monitor(plan, events, measured):
     """Fixed origins, latest actual attempt, identical whole support for all arms."""
     if plan.get("schema") != "mtg-shade-monitor-plan-v1":
@@ -117,7 +142,8 @@ def monitor(plan, events, measured):
                     row.update(status="complete" if complete else "partial_support", coverage=coverage,
                         measured_seconds=duration, missing_seconds=(end - start).total_seconds() - duration,
                         actual_kwh=actual, measurement_reasons=sorted(reasons),
-                        primary_support_eligible=coverage >= .92 and (block.start - start).total_seconds() <= 180
+                        primary_support_eligible=(end - start).total_seconds() >= 1800
+                                                and coverage >= .92 and (block.start - start).total_seconds() <= 180
                                                 and (end - block.end).total_seconds() <= 180,
                         arms={name: {**value, "energy_bias_kwh": value["forecast_kwh"] - actual}
                               for name, value in scores.items()},
@@ -125,18 +151,16 @@ def monitor(plan, events, measured):
                         decisions={name: mtg["arms"][name]["decision"] for name in ARMS})
         failures[row["status"]] += 1
     paired = [row for row in rows if row["arms"]]
-    comparisons = {}
-    for reference in ("no_profile", "output_raw"):
-        differences = [abs(row["arms"]["output_mtg"]["energy_bias_kwh"])
-                       - abs(row["arms"][reference]["energy_bias_kwh"]) for row in paired]
-        comparisons[reference] = {"wins": sum(value < -1e-9 for value in differences),
-                                 "losses": sum(value > 1e-9 for value in differences),
-                                 "ties": sum(abs(value) <= 1e-9 for value in differences)}
+    groups = {"complete": [row for row in paired if row["status"] == "complete"],
+              "primary": [row for row in paired if row["primary_support_eligible"]],
+              "partial": [row for row in paired if row["status"] == "partial_support"]}
     return {"schema": "mtg-shade-monitor-v1", "as_of": plan["as_of"], "planned_tasks": len(rows),
-            "paired_tasks": len(paired), "status_counts": dict(failures), "comparisons": comparisons,
+            "paired_tasks": len(paired), "status_counts": dict(failures),
+            "support_groups": {name: _summary(group) for name, group in groups.items()},
             "rows": rows, "statistical_acceptance": "not_evaluated",
             "qualification": "native_whole_delta_diagnosis_not_independent_source_certification",
-            "warning": "Power errors use native piece means, not instantaneous power; overlapping origins are not independent."}
+            "warning": "Complete and partial partition paired tasks; primary overlaps both. Scores are task-weighted descriptive diagnostics. "
+                       "Power errors use native piece means, not instantaneous power; overlapping origins are not independent."}
 
 
 def main(argv=None):

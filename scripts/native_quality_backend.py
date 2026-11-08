@@ -33,12 +33,15 @@ SOURCE_FILES = frozenset({
     "custom_components/adaptive_solar/core/actual_quality.py",
 })
 DEPENDENCIES = ("pvlib", "scikit-learn", "numpy", "pandas", "aiohttp")
-SUPPORTED_FACTORY_SOURCES = frozenset({
-    "27d5929efca61383470054a232fb1de7c65460c3e154275b4936563ea2570ef6",
-    "cd230e944b3fa7d2ec3be4e11be3933b5baae79ff873c8460f83c2b9ad860e6e",
-    # Causal interval filtering and period-wide masks; opaque proof factory unchanged.
-    "e50ea6610301d317bee090efd14b113c6a6bf45131463ee21072d0d3871d30db",
+SUPPORTED_FACTORY_CONTRACTS = frozenset({
+    # (actual_quality, continuous_quality): legacy explicit projection gate.
+    ("27d5929efca61383470054a232fb1de7c65460c3e154275b4936563ea2570ef6",
+     "f98779199a443d4d97466ee6d9d4ca3922fed977ba745be77d11703036a9c543"),
+    # Current explicit projection + live ArchiveStore differential gates in CI.
+    ("e50ea6610301d317bee090efd14b113c6a6bf45131463ee21072d0d3871d30db",
+     "bc5e01149ea2f9948cfb33a3eb2cd28155eacbb8ceb952775efe9a8f905bbb4c"),
 })
+SUPPORTED_FACTORY_SOURCES = frozenset(factory for factory, _ in SUPPORTED_FACTORY_CONTRACTS)
 SUPPORTED_ARCHIVE_SOURCES = frozenset({
     "2788a9e113dd80a348a6d70c1be055e7ae97509046592a93cad2a8fa73694660",
     "eadc990a6269fc2258416b9e1f14cf61c976cd0ed247084cb7e74a0beb8dc03f",
@@ -154,6 +157,10 @@ def load_backend(manifest_path, expected_sha256):
         raise ValueError("Native quality selection requires CPython 3.14 with the GIL")
     backend = RustQualityBackend(root, manifest, expected_sha256, data)
     backend._check_current()
+    if not backend._factory_qualified():
+        # Integrity pins still hold, but unqualified proof/filter semantics must
+        # use the original Python reader. Do not even load the extension.
+        return backend
     extension = _native_probe._load_extension(backend.binary, binary["sha256"])
     if (type(getattr(extension, "PROTOCOL_VERSION", None)) is not int or extension.PROTOCOL_VERSION != 1
             or type(getattr(extension, "QUALITY_PROJECTION_VERSION", None)) is not int
@@ -197,9 +204,12 @@ class RustQualityBackend:
         if (archive_hash not in SUPPORTED_ARCHIVE_SOURCES
                 or archive_hash not in _native_probe.SUPPORTED_NATIVE_SOURCES or _archive.SCHEMA != 1):
             raise ValueError("Unqualified native archive source or schema")
-        if (self._data["sources"]["custom_components/adaptive_solar/core/actual_quality.py"]
-                not in SUPPORTED_FACTORY_SOURCES):
-            raise ValueError("Unqualified native configuration factory")
+
+    def _factory_qualified(self):
+        sources = self._data["sources"]
+        factory = sources["custom_components/adaptive_solar/core/actual_quality.py"]
+        return (factory in SUPPORTED_FACTORY_SOURCES
+                and (factory, sources["scripts/continuous_quality.py"]) in SUPPORTED_FACTORY_CONTRACTS)
 
     @contextmanager
     def bind(self, store, raw, bindings):
@@ -283,7 +293,7 @@ class NativeQualitySession:
 
     def is_configuration(self, item):
         self._check_open()
-        return type(item) is self.extension.VerifiedConfiguration
+        return self.extension is not None and type(item) is self.extension.VerifiedConfiguration
 
     def promote_configuration(self, item, *, anchor=False):
         self._check_open()
@@ -320,6 +330,8 @@ class NativeQualitySession:
     def iter_events(self, *, source=None, kind=None, dataset=None):
         self._check_open()
         options = dict(source=source, kind=kind, dataset=dataset)
+        if not self.backend._factory_qualified():
+            return self._fallback("unqualified_factory_contract", options)
         for name in ("iter_events", "_read_original", "_original_path", "_read_lock", "_event_batches"):
             if (name in vars(self.store)
                     or getattr(getattr(self.store, name, None), "__func__", None)

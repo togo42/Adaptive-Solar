@@ -338,7 +338,6 @@ def test_narrow_custom_reader_preserves_all_evidence_and_closes_optional_iterato
 
 @pytest.mark.parametrize("source_file,allowed_name", [
     ("custom_components/adaptive_solar/core/archive.py", "SUPPORTED_ARCHIVE_SOURCES"),
-    ("custom_components/adaptive_solar/core/actual_quality.py", "SUPPORTED_FACTORY_SOURCES"),
 ])
 def test_correct_source_hash_still_needs_qualified_protocol_semantics(tmp_path, monkeypatch, source_file, allowed_name):
     case = write_manifest(tmp_path, monkeypatch)
@@ -348,6 +347,24 @@ def test_correct_source_hash_still_needs_qualified_protocol_semantics(tmp_path, 
                         lambda *args: pytest.fail("Unqualified source semantics must fail before loading native code"))
     with pytest.raises(ValueError, match="Unqualified"):
         load(case)
+
+
+@pytest.mark.parametrize("member", ["custom_components/adaptive_solar/core/actual_quality.py",
+                                  "scripts/continuous_quality.py"])
+def test_unqualified_factory_or_consumer_uses_python_without_loading_extension(tmp_path, monkeypatch, policy_store, member):
+    release = write_manifest(tmp_path, monkeypatch)
+    target = release.root / member
+    target.write_bytes(target.read_bytes() + b"\n# unqualified source change\n")
+    release.manifest["sources"][member] = hashlib.sha256(target.read_bytes()).hexdigest()
+    release.path.write_bytes(canonical(release.manifest))
+    monkeypatch.setattr(subject._native_probe, "_load_extension",
+                        lambda *args: pytest.fail("Unqualified proof semantics must never load native code"))
+    backend = load(release)
+    expected = derive(policy_store)
+    assert canonical(derive(policy_store, backend)) == canonical(expected)
+    assert backend.stats["effective_backend"] == "python"
+    assert backend.stats["configuration_proofs"] == backend.stats["sources_projected"] == 0
+    assert backend.stats["fallback_reasons"] == {"unqualified_factory_contract": 1}
 
 
 def test_failed_new_bind_cannot_reuse_previous_success_status(native, policy_store):

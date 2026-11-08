@@ -22,6 +22,7 @@ import pytest
 
 from custom_components.adaptive_solar.core import archive
 from scripts import rust_archive_probe
+from scripts import native_quality_backend
 from tests.test_actual_quality import envelope, quality_case, rehash
 
 COMPACT_CONTRACT = {
@@ -30,6 +31,17 @@ COMPACT_CONTRACT = {
     "scripts/capture_actuals.py": "50058b837b1d30eb09c4fea33b2ff407c6db1610a3eab3dec7c73f373a214c7e",
     "scripts/actual_quality_io.py": "17e7583b90edf95f49bda1754e4429822b7ad81afc52308f46020e6144f0309c",
 }
+CURRENT_CONTRACT = {
+    **COMPACT_CONTRACT,
+    "scripts/continuous_quality.py": "bc5e01149ea2f9948cfb33a3eb2cd28155eacbb8ceb952775efe9a8f905bbb4c",
+    "custom_components/adaptive_solar/core/actual_quality.py": "e50ea6610301d317bee090efd14b113c6a6bf45131463ee21072d0d3871d30db",
+}
+
+
+def test_every_runtime_factory_contract_has_an_explicit_projection_gate():
+    assert native_quality_backend.SUPPORTED_FACTORY_CONTRACTS == frozenset(
+        (pins["custom_components/adaptive_solar/core/actual_quality.py"], pins["scripts/continuous_quality.py"])
+        for pins in (COMPACT_CONTRACT, CURRENT_CONTRACT))
 
 
 @pytest.fixture(scope="module")
@@ -44,14 +56,20 @@ def kernel():
     return module
 
 
-@pytest.fixture(scope="module")
-def contract():
-    raw = os.environ.get("ADAPTIVE_SOLAR_QUALITY_SOURCE_ROOT")
+@pytest.fixture(scope="module", params=["legacy", "current"])
+def contract(request):
+    # CI's frozen legacy export is not a substitute for the activated factory.
+    # Both gates run in the existing CI invocation, without changing Rust code.
+    pins = COMPACT_CONTRACT if request.param == "legacy" else CURRENT_CONTRACT
+    raw = (os.environ.get("ADAPTIVE_SOLAR_QUALITY_SOURCE_ROOT") if request.param == "legacy"
+           else Path(__file__).resolve().parents[3])
     if not raw:
         pytest.fail("Projection tests require the frozen compact-consumer source root")
     root = Path(raw).resolve()
-    for name, expected in COMPACT_CONTRACT.items():
+    for name, expected in pins.items():
         assert hashlib.sha256((root / name).read_bytes()).hexdigest() == expected, name
+    assert (pins["custom_components/adaptive_solar/core/actual_quality.py"],
+            pins["scripts/continuous_quality.py"]) in native_quality_backend.SUPPORTED_FACTORY_CONTRACTS
     alias = "projection_contract_" + uuid4().hex
     for name, path in ((alias, root / "custom_components"),
                        (alias + ".adaptive_solar", root / "custom_components/adaptive_solar"),
