@@ -1,6 +1,7 @@
 # Messdaten und Lernfenster aus echten Zählerberichten
 
-Stand: 04.11.2026; Datenvertrag ab Version 0.2.15 mit Ergänzungen bis 0.2.22.
+Stand: 08.11.2026; Datenvertrag ab Version 0.2.15 mit Ergänzungen bis 0.2.22
+und dem folgenden neuen Ganzstück-Supportnachtrag.
 [Veröffentlichungsstatus](../releases/release-0.2.22.md). Die beschriebenen
 Softwareprüfungen belegen Datenverarbeitung, keine physische Zählerqualität,
 produktive Aktivierung oder bessere Prognosen.
@@ -49,6 +50,34 @@ Support. Unverändert gelten mindestens 92 % Abdeckung, höchstens 180 Sekunden
 Verlust je Rand und mindestens 30 Minuten ursprüngliche Zieldauer. Fehlende
 Randenergie wird nicht interpoliert.
 
+### Neuer Nachtrag: kleine echte Unterbrechungen lokal behandeln
+
+Für gewöhnliche Zielzellen können mehrere **unabhängig gültige native
+Ganzdeltas** gemeinsam Support bilden, auch vor und nach einer beobachteten
+kurzen Unterbrechung. Das ist keine Behauptung durchgehender Zählerkontinuität:
+`can_follow`, Koaleszierung und verschobene Endpunktfenster behalten ihre
+strengeren 1-Sekunden-/5-Sekunden-pro-Stunde-Regeln. Alte opaque Zeilen erhalten
+keine neue Herkunft.
+
+Die verständliche Teil-Supportregel: **mindestens 92 % der ursprünglichen
+Zieldauer**, je Rand höchstens **180 Sekunden**, interne Einzellücke höchstens
+**288 Sekunden (4:48 Minuten)**; ursprüngliches Ziel weiterhin mindestens
+30 Minuten. Die 8 % Gesamtbudget enthalten innere **und** äußere Fehlzeit.
+Join und Residual-Fit prüfen dies unabhängig konsistent. Ein Stundenfenster mit
+60 Sekunden Ausfall hat beispielsweise 59 gemessene Minuten/98,33 % Abdeckung,
+keine 60 erfundenen Messminuten.
+
+Energie und Zeit stammen ausschließlich aus den gültigen ganzen ursprünglichen
+Stücken. Der unsichere Reset-/Recovery-/Abregelungsabschnitt bleibt ausgeschlossen;
+das verwirft nicht sämtliche anderen Stücke oder Tage. Explizit inkompatible
+Quellenbindungen werden nicht zu einem Label vermischt. Von Widersprüchen berührte
+Originaldeltas werden **ganz** ausgeschlossen, nicht an Konfliktgrenzen geteilt.
+Die übrigen Stücke müssen weiterhin die Supportgates bestehen. Ein natives Delta
+über eine Zielgrenze wird nicht passend aufgeteilt. Teilunterstützung bleibt
+in Diagnosen partiell. Der externe Recorder-Qualitätsadapter bleibt für vollständige
+Stunden ausdrücklich vollständigkeitsstreng; neue Teilstützung ist keine
+automatische positive Quellenqualifikation.
+
 ## Konflikte vor der Auswahl von Zielteilen
 
 Ab 0.2.22: Bereits `TrainingSample` verlangt
@@ -67,9 +96,11 @@ für ein Prognoseziel ein vollständig enthaltener Messblock ausgewählt.
 
 Die Konfliktprüfung umfasst **alle verfügbaren Messstücke, die das Ziel
 schneiden**, einschließlich links vor Zielbeginn startender und rechts über das
-Zielende laufender Stücke. Ein scheinbar passender Block 10:01–10:59 darf deshalb
-kein Stundenlabel bilden, wenn ein ebenfalls verfügbares Stück 09:55–10:05 oder
-10:55–11:05 ihm widerspricht. Exakt angrenzende Nachbarn sind keine
+Zielende laufender Stücke. Im neuen nativen Teil-Supportpfad dürfen von einem
+Stück 09:55–10:05 oder 10:55–11:05 berührte Deltas nicht verwendet werden;
+verbleibender widerspruchsfreier Support muss eigenständig die Gates erfüllen.
+Der historische Legacy-Pfad bleibt für solche Konflikte vollständig gesperrt.
+Exakt angrenzende Nachbarn sind keine
 Überlappungen. Ein erst später empfangener Widerspruch sperrt die betroffene
 Auswertung erst ab seiner tatsächlichen Verfügbarkeit; frühere As-of-Auswertungen
 werden nicht mit zukünftiger Information kontaminiert.

@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 from sklearn.ensemble import GradientBoostingRegressor
 
-from ..const import MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR, MAX_MEASUREMENT_SINGLE_GAP_SECONDS
+from ..const import MAX_PARTIAL_MEASUREMENT_GAP_SECONDS
 from .models import TrainingSample
 from .rejection import RejectionDetails
 from .shading import SHADE_BASELINE_TOLERANCE, feature_shade_bin, shade_factors_compatible
@@ -59,13 +59,18 @@ def _target_hours(rows: list[TrainingSample]) -> int:
 
 
 def _aligned_duration(row: TrainingSample) -> bool:
+    """Recheck real support, not uninterrupted lineage, for partial targets.
+
+    No missing second contributes duration/weight or inferred energy. The 92%
+    coverage budget includes internal holes and both missing target edges.
+    """
     support = row.measurement_support or ((row.start, row.end),)
     duration = sum((b - a).total_seconds() for a, b in support)
     gaps = [(support[index][0] - support[index - 1][1]).total_seconds() for index in range(1, len(support))]
     elapsed = (row.end - row.start).total_seconds()
     target = row.features.get("target_duration_seconds", elapsed)
-    if (any(gap < 0 or gap > MAX_MEASUREMENT_SINGLE_GAP_SECONDS for gap in gaps)
-            or sum(gaps) > MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR * target / 3600):
+    if (any(gap < 0 or gap > MAX_PARTIAL_MEASUREMENT_GAP_SECONDS for gap in gaps)
+            or elapsed > target):
         return False
     coverage = row.features.get("measurement_coverage_fraction", 1.0)
     edge = row.features.get("measurement_edge_fraction", 0.0)

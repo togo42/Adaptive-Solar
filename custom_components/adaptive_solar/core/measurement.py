@@ -1,18 +1,20 @@
 """Measured support and conservative original-forecast integration.
 
-The gap allowance qualifies a set of disjoint measured pieces. It never adds
-energy or elapsed seconds to that support. Opaque old rows remain exact-only.
+Independently valid native pieces may support a partially measured target, even
+across a tracked interruption. This does not join their counter lineages or add
+energy/duration in the missing span. Opaque old rows remain exact-only.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
 from bisect import bisect_left
+import json
 import math
 
 from ..const import (MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR,
                      MAX_MEASUREMENT_SINGLE_GAP_SECONDS, MEASUREMENT_CONTRACT,
-                     MAX_MEASUREMENT_PARTS_PER_ROW)
+                     MAX_MEASUREMENT_PARTS_PER_ROW, MAX_PARTIAL_MEASUREMENT_GAP_SECONDS)
 from .models import finite_number, utc_time
 
 
@@ -23,7 +25,7 @@ class MeasuredBlock:
     energy: float
     observed: datetime
     support: tuple[tuple[datetime, datetime], ...]
-    lineage: str | None = None
+    lineage: str | tuple[str, bytes] | None = None
     gap_seconds: float = 0.0
 
     @property
@@ -31,11 +33,36 @@ class MeasuredBlock:
         return sum((b - a).total_seconds() for a, b in self.support)
 
 
+def _source_binding(row):
+    """Exact declared-source cohort, never a physical qualification.
+
+    None is an unpinned native cohort, not a wildcard for a known binding. Keep
+    schema/config/producer and any additional declared fields in the identity.
+    Minimal historical declarations with just an energy entity remain distinct
+    from complete pins; no missing pin is inferred. False excludes malformed
+    explicit declarations locally, without rejecting independent valid rows.
+    """
+    binding = row.get("source_binding")
+    if binding is None:
+        return None
+    if (not isinstance(binding, dict) or not isinstance(binding.get("energy_entity_id"), str)
+            or not binding["energy_entity_id"].strip()):
+        return False
+    try:
+        return json.dumps(binding, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    except (TypeError, ValueError):
+        return False
+
+
 def continuity(row):
+    """Internal phase identity includes explicit source pins, not invented IDs."""
     if row.get("measurement_contract") != MEASUREMENT_CONTRACT:
         return None
     value = row.get("continuity_id")
-    return value if isinstance(value, str) and value else None
+    source = _source_binding(row)
+    if not isinstance(value, str) or not value or source is False:
+        return None
+    return value if source is None else (value, source)
 
 
 def expand_interval(row, *, cap_w=None):
@@ -119,7 +146,7 @@ class MeasurementIndex:
                 future.append((start, end))
                 continue
             signature = (row["energy_kwh"], row.get("curtailment_measurement_contract"),
-                         continuity(row), row.get("boundary_reason"))
+                         continuity(row), row.get("boundary_reason"), row.get("source_binding"))
             previous = available.get((start, end))
             if previous is not None:
                 if previous[0] != signature:
@@ -142,10 +169,17 @@ class MeasurementIndex:
 
 
 def blocks(index, a, b):
-    """Check all available intersections before choosing whole contained parts."""
-    if index.conflicts.overlaps(a, b):
-        return [], {"overlapping_measurements"}
+    """Choose whole, conflict-free pieces without filling a target's holes.
+
+    Native v2 rows already exclude the unmeasured reset/invalid/curtailed delta.
+    A new phase therefore does not invalidate independent pieces on either side.
+    Coverage, missing edges and minimum duration are checked by the caller.
+    Legacy rows still require a single uninterrupted, conflict-free target.
+    """
     reasons = set()
+    conflicting = index.conflicts.overlaps(a, b)
+    if conflicting:
+        reasons.add("overlapping_measurements")
     if index.unfinalized.overlaps(a, b):
         reasons.add("no_finalized_measurements")
     if index.future.overlaps(a, b):
@@ -153,14 +187,24 @@ def blocks(index, a, b):
     first, stop = bisect_left(index.starts, a), bisect_left(index.starts, b)
     if first and index.prefix_ends[first - 1] > a:
         reasons.add("measurement_crosses_target_boundary")
-    result = []
+    result, native = [], {}
     for position in range(first, stop):
         start, end, row = index.rows[position]
         if end > b:
             reasons.add("measurement_crosses_target_boundary")
             continue
         energy, observed = row["energy_kwh"], utc_time(datetime.fromisoformat(row["observed_at"]))
+        source = _source_binding(row)
+        if source is False:
+            reasons.add("invalid_measurement_source_binding")
+            continue
         lineage, boundary = continuity(row), row.get("boundary_reason")
+        # Exclude the WHOLE original delta if any of its support conflicts,
+        # including an overlap beyond the target edge. Never trim its energy.
+        if index.conflicts.overlaps(start, end) or conflicting and lineage is None:
+            continue
+        if lineage is not None:
+            native.setdefault(source, []).append(MeasuredBlock(start, end, energy, observed, ((start, end),), lineage))
         if (result and boundary is None and can_follow(result[-1], start, lineage,
                 budget_seconds=MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR * (b - a).total_seconds() / 3600)):
             previous = result.pop()
@@ -177,6 +221,22 @@ def blocks(index, a, b):
             if result:
                 reasons.add("internal_measurement_gap")
             result.append(MeasuredBlock(start, end, energy, observed, ((start, end),), lineage))
+    if len(native) > 1:
+        reasons.add("incompatible_measurement_source_bindings")
+    for cohort in native.values():
+        if len(cohort) < 2:
+            continue
+        support = tuple(span for part in cohort for span in part.support)
+        gaps = [(right.start - left.end).total_seconds() for left, right in zip(cohort, cohort[1:])]
+        # This is a support union, NOT a new continuity claim. Retain the strict
+        # can_follow rule for actual lineage and shifted endpoint windows.
+        if max(gaps) <= MAX_PARTIAL_MEASUREMENT_GAP_SECONDS:
+            result.append(MeasuredBlock(cohort[0].start, cohort[-1].end,
+                                        sum(part.energy for part in cohort),
+                                        max(part.observed for part in cohort), support,
+                                        gap_seconds=sum(gaps)))
+    if not result and conflicting:
+        return [], {"overlapping_measurements"}
     return result, reasons or (set() if result else {"no_whole_measurement_inside_target"})
 
 

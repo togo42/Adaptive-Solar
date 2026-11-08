@@ -213,28 +213,48 @@ def test_ten_millisecond_gap_is_bounded_metadata_not_energy_or_measured_time():
     assert not _aligned_duration(replace(sample, features={**sample.features, "measurement_gap_seconds": 0}))
 
 
-@pytest.mark.parametrize("kind", ["legacy", "reset", "invalid", "curtailment", "restart", "too_large"])
-def test_minigaps_require_compatible_provenance_without_interruption(kind):
+@pytest.mark.parametrize("kind", ["legacy", "reset", "invalid", "curtailment", "restart", "timestamp_gap"])
+def test_native_minigaps_preserve_valid_support_without_rejoining_counter_phases(kind):
     middle = NOW + timedelta(minutes=30)
     a = qualified(measured(NOW, middle))
     b = qualified(measured(middle + timedelta(milliseconds=10), NOW + timedelta(hours=1)))
     if kind == "legacy":
         a = measured(NOW, middle)
         b = measured(middle + timedelta(milliseconds=10), NOW + timedelta(hours=1))
-    elif kind == "too_large":
+    elif kind == "timestamp_gap":
         b = qualified(measured(middle + timedelta(seconds=1.001), NOW + timedelta(hours=1)))
     else:
         b["continuity_id"], b["boundary_reason"] = "b" * 32, kind
-    assert join_training([archived()], [a, b]) == []
+    samples = join_training([archived()], [a, b])
+    if kind == "legacy":
+        assert samples == []
+    else:
+        sample, = samples
+        gap = (datetime.fromisoformat(b["start"]) - middle).total_seconds()
+        assert _aligned_duration(sample)
+        assert sample.features["measurement_gap_seconds"] == pytest.approx(gap)
+        assert sample.measurement_support == ((NOW, middle), (datetime.fromisoformat(b["start"]), NOW + timedelta(hours=1)))
+        assert sample.actual_w * (3600 - gap) / 3600000 == pytest.approx(a["energy_kwh"] + b["energy_kwh"])
+        # Original rows and their independent phase labels remain untouched.
+        assert a["continuity_id"] == "a" * 32
+        assert b["continuity_id"] == ("a" * 32 if kind == "timestamp_gap" else "b" * 32)
 
 
-def test_thousands_of_tiny_gaps_cannot_evade_the_per_hour_total_budget():
-    # 1199 gaps of 10 ms would fit the legacy92% threshold; the5s budget
-    # rejects the resulting hour instead of silently adding11.99 seconds.
+def test_thousands_of_tiny_gaps_keep_real_support_and_respect_the_92_percent_budget():
     parts = [qualified(measured(NOW + timedelta(seconds=index * 3),
                                 NOW + timedelta(seconds=(index + 1) * 3 - .01)))
              for index in range(1200)]
-    assert join_training([archived()], parts) == []
+    sample, = join_training([archived()], parts)
+    assert _aligned_duration(sample)
+    assert sample.features["measurement_gap_seconds"] == pytest.approx(11.99)
+    assert sample.features["measurement_coverage_fraction"] == pytest.approx(3588 / 3600)
+    assert sum(_weights([sample])) == pytest.approx(3588)
+    assert sample.actual_w * 3588 / 3600000 == pytest.approx(sum(row["energy_kwh"] for row in parts))
+    # The number of gaps cannot hide a genuine loss beyond the shared budget.
+    over_budget = [qualified(measured(NOW + timedelta(seconds=index * 3),
+                                     NOW + timedelta(seconds=(index + 1) * 3 - .241)))
+                   for index in range(1200)]
+    assert join_training([archived()], over_budget) == []
 
 
 @pytest.mark.parametrize("kind", ["sum", "gap", "receipt", "cap", "bool"])
