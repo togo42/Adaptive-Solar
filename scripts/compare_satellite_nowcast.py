@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""Explicit offline satellite shadow comparison; no HTTP, collector or HA writes.
+
+Read existing hash-bound forecast originals and the study collector's native
+live captures (or its read-only export). Never instantiate the writable host
+ArchiveStore. Plan, site and actual quality evidence remain private inputs.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+from collections import Counter, defaultdict
+from dataclasses import replace
+from datetime import timedelta
+import gzip
+import hashlib
+import importlib
+import json
+from math import sqrt
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from custom_components.adaptive_solar.archive_export import software_provenance  # noqa: E402
+from custom_components.adaptive_solar.core.archive import ArchiveStore, canonical_bytes  # noqa: E402
+from custom_components.adaptive_solar.core.evaluation import (  # noqa: E402
+    ActualRecord, EvaluationWindow, ForecastRecord, evaluate_forecasts,
+)
+from custom_components.adaptive_solar.core.models import Observation, SiteConfig  # noqa: E402
+from custom_components.adaptive_solar.core.replay import hydrate_forecast, result_from_json, timestamp, timed_record  # noqa: E402
+from custom_components.adaptive_solar.core.satellite_nowcast import (  # noqa: E402
+    POLICY, PRODUCT, SatelliteAttempt, SatelliteCell, future_windows, shadow_forecast,
+)
+from scripts.capture_actuals import actual_records_from_captures  # noqa: E402
+from scripts.replay_paths import validate_output  # noqa: E402
+
+PLAN_SCHEMA = "satellite-nowcast-shadow-plan-v1"
+MAX_INPUT = 256 * 1024 * 1024
+
+
+def read_json(path):
+    with (gzip.open(path, "rb") if path.suffix == ".gz" else path.open("rb")) as stream:
+        raw = stream.read(MAX_INPUT + 1)
+    if len(raw) > MAX_INPUT:
+        raise ValueError("Input exceeds bounded JSON budget")
+    return json.loads(raw)
+
+
+def forecast_events(originals, source):
+    """Reuse the pure original-file validator WITHOUT constructor/index/locks."""
+    found, expanded_bytes = {}, 0
+    if not originals.is_dir():
+        raise ValueError("Require existing frozen original directory")
+    paths = sorted(set(originals.glob("*.json.gz")) | set(originals.glob("[0-9a-f][0-9a-f]/*.json.gz")))
+    if len(paths) > 10000:
+        raise ValueError("Too many original batches; use a bounded frozen export")
+    for path in paths:
+        # This existing method uses no instance fields and performs reads only.
+        wrapper = ArchiveStore._read_original(None, path)
+        expanded_bytes += len(canonical_bytes(wrapper))
+        if expanded_bytes > MAX_INPUT:
+            raise ValueError("Original input exceeds expanded byte budget")
+        if wrapper["source"] != source:
+            continue
+        for original in wrapper["page"]["events"]:
+            event = {**original, "source": source}
+            key = event["generation"], event["event_id"]
+            if key in found and found[key] != event:
+                raise ValueError("Conflicting original forecast envelopes")
+            found[key] = event
+    events = list(found.values())
+    return [hydrate_forecast(event, events) for event in events if event["kind"] == "forecast_issued"]
+
+
+def study_reader(checkout):
+    """Import the EXISTING read-only parser, never copy/start another collector."""
+    checkout = checkout.resolve()
+    sys.dont_write_bytecode = True  # The study checkout is explicitly read-only.
+    sys.path.append(str(checkout))
+    module = importlib.import_module("scripts.collect_irradiance_live")
+    if Path(module.__file__).resolve() != checkout / "scripts/collect_irradiance_live.py":
+        raise ValueError("Unexpected study collector import location")
+    return module
+
+
+def satellite_attempts(captures, site, reader):
+    attempts = []
+    for capture in captures:
+        if capture["schema"] != reader.SCHEMA:
+            raise ValueError("Not a prospective live capture")
+        config = reader.validate_config(capture["config"])
+        if reader.digest(config) != capture["config_sha256"]:
+            raise ValueError("Satellite configuration hash mismatch")
+        if config["site"] != {"latitude": site.latitude, "longitude": site.longitude, "timezone": site.timezone}:
+            raise ValueError("Satellite/forecast site mismatch")
+        started, finished = timestamp(capture["started_at"]), timestamp(capture["finished_at"])
+        if capture["satellite_poll_status"] not in {"not_due", "performed"}:
+            raise ValueError("Unknown satellite poll status")
+        if len(capture["satellite"]) != int(capture["satellite_poll_status"] == "performed"):
+            raise ValueError("Missing satellite attempt")
+        for row in capture["satellite"]:
+            requested = timestamp(row["requested_at"])
+            completed = max(timestamp(value) for value in (row["received_at"], row.get("failed_at")) if value)
+            if not started <= requested <= completed <= finished or row["source_id"] != PRODUCT:
+                raise ValueError("Satellite timing/source mismatch")
+            if row["status"] != (row["error"] or "ok"):
+                raise ValueError("Satellite status mismatch")
+            planned = timestamp(row["window_planned_at"])
+            start = planned.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=1)
+            params = {"latitude": site.latitude, "longitude": site.longitude,
+                      "hourly": ",".join(reader.FIELDS.values()), "models": PRODUCT,
+                      "temporal_resolution": "native", "timezone": "GMT", "timeformat": "iso8601",
+                      "start_date": start.date().isoformat(), "end_date": planned.date().isoformat()}
+            if (not config["satellite_enabled"] or not started <= planned <= requested
+                    or row["request"] != {"method": "GET", "endpoint": reader.ENDPOINT, "parameters": params}):
+                raise ValueError("Satellite request/site mismatch")
+            if row["raw_body_base64"] is not None:
+                raw = base64.b64decode(row["raw_body_base64"], validate=True)
+                if (len(raw) != row["body_bytes"]
+                        or hashlib.sha256(raw).hexdigest() != row["body_sha256"]):
+                    raise ValueError("Satellite raw response hash mismatch")
+            if not row["error"]:
+                if row["http_status"] != 200 or row["raw_body_base64"] is None:
+                    raise ValueError("Successful satellite attempt requires original HTTP body")
+                expected = reader.normalize_satellite(raw, config, start, row["received_at"])
+                if any(row[key] != value for key, value in expected.items()):
+                    raise ValueError("Satellite original/normalized cell mismatch")
+            elif row["intervals"]:
+                raise ValueError("Failed satellite attempt retained a successful curve")
+            # A failed response is still a first-class attempt, not an old curve.
+            cells = tuple(SatelliteCell(timestamp(cell["start"]), timestamp(cell["end"]),
+                                        *(cell[key] for key in ("ghi", "dhi", "direct", "dni")))
+                          for cell in row["intervals"]) if not row["error"] else ()
+            attempts.append(SatelliteAttempt(requested, completed, cells, row["error"]))
+    return attempts
+
+
+def load_satellite(args, site):
+    reader = study_reader(args.study_checkout)
+    if args.satellite_live_root:
+        if not args.satellite_live_root.is_dir():
+            raise ValueError("Require existing satellite live root")
+        captures = [reader.read_capture(path) for path in sorted(args.satellite_live_root.glob("captures/*/*.json.gz"))]
+    else:
+        exported = read_json(args.satellite_export)
+        captures = []
+        for item in exported["full_original_satellite_due_captures"]:
+            capture = item["original_capture"]
+            if reader.digest(capture) != item["capture_sha256"]:
+                raise ValueError("Exported live capture hash mismatch")
+            captures.append(capture)
+    return satellite_attempts(captures, site, reader)
+
+
+def compare(plan, site, events, attempts, actuals):
+    if (plan.get("schema") != PLAN_SCHEMA or not isinstance(plan.get("origins"), list)
+            or not 1 <= len(plan["origins"]) <= 4096):
+        raise ValueError("Require explicit frozen shadow plan with origins")
+    as_of = timestamp(plan["as_of"])
+    tasks, seen = [], set()
+    for origin in plan["origins"]:
+        cutoff, inverter = timestamp(origin["cutoff"]), origin["inverter_id"]
+        if cutoff > as_of or inverter not in {inv.id for inv in site.inverters} or (cutoff, inverter) in seen:
+            raise ValueError("Invalid/duplicate planned origin or physical scope")
+        seen.add((cutoff, inverter))
+        windows = future_windows(cutoff, site.timezone)
+        known = [event for event in events if timestamp(event["received_at"]) <= cutoff]
+        event = max(known, key=lambda row: (timestamp(row["received_at"]), row["sequence"]), default=None)
+        if event is not None and any(row != event for row in known
+                                     if (row["received_at"], row["sequence"]) == (event["received_at"], event["sequence"])):
+            raise ValueError("Ambiguous latest forecast attempt")
+        baseline = shadow = None
+        diagnostic = {"status": "no_received_baseline", "eligible_baseline": False}
+        if event is not None:
+            payload = event["payload"]
+            if SiteConfig.from_dict(payload["site"]).to_dict() != site.to_dict():
+                raise ValueError("Original forecast differs from frozen site configuration")
+            observations = tuple(timed_record(Observation, row, {"time"}) for row in payload["observations"])
+            original = result_from_json(payload["result"])
+            if original.issued_at != timestamp(payload["issued_at"]):
+                raise ValueError("Original issue mismatch")
+            original = replace(original, points=tuple(p for p in original.points if p.inverter_id == inverter))
+            baseline, shadow, diagnostic = shadow_forecast(
+                site, original, timestamp(event["received_at"]), cutoff, observations, attempts,
+                boundaries=tuple(value for window in windows.values() for value in window))
+            diagnostic.update(event_id=event["event_id"], generation=event["generation"],
+                              baseline_received_at=event["received_at"], original_issued_at=payload["issued_at"])
+        for horizon, (start, end) in windows.items():
+            window = EvaluationWindow(cutoff, start, end, inverter)
+            forecasts = []
+            if diagnostic["eligible_baseline"]:
+                for source, result in (("baseline", baseline), ("satellite_shadow", shadow)):
+                    forecasts.extend(ForecastRecord(source, cutoff, p.start, p.end, p.inverter_id, p.power_w)
+                                     for p in result.points if p.inverter_id == inverter)
+            scored = evaluate_forecasts(forecasts, actuals, [window], as_of=as_of,
+                                        sources=("baseline", "satellite_shadow"), timezone_name=site.timezone)
+            metrics = {source: row["overall"] for source, row in scored["scores"].items()}
+            tasks.append({"horizon": horizon, **window.to_dict(), "diagnostic": diagnostic,
+                          "metrics": metrics, "excluded": scored["excluded"], "missing": scored["missing"]})
+    strata = defaultdict(list)
+    for task in tasks:
+        strata[task["inverter_id"] + "|" + task["horizon"]].append(task)
+    summaries = {}
+    for name, rows in strata.items():
+        paired = [row for row in rows if row["metrics"]["baseline"]["count"]]
+        outcomes = Counter()
+        scores = {}
+        for row in paired:
+            b = abs(row["metrics"]["baseline"]["energy_bias_kwh"])
+            s = abs(row["metrics"]["satellite_shadow"]["energy_bias_kwh"])
+            outcomes["neutral" if abs(b - s) < 1e-12 else "won" if s < b else "lost"] += 1
+        for source in ("baseline", "satellite_shadow"):
+            errors = [row["metrics"][source]["energy_bias_kwh"] for row in paired]
+            weighted = [(row["metrics"][source]["bias_w"],
+                         (timestamp(row["end"]) - timestamp(row["start"])).total_seconds()) for row in paired]
+            duration = sum(seconds for _, seconds in weighted)
+            scores[source] = {"task_energy_mae_kwh": sum(map(abs, errors)) / len(errors) if errors else None,
+                              "task_energy_bias_kwh": sum(errors) / len(errors) if errors else None,
+                              "task_energy_rmse_kwh": sqrt(sum(e * e for e in errors) / len(errors)) if errors else None,
+                              "task_mean_power_mae_w": sum(abs(e) * s for e, s in weighted) / duration if duration else None,
+                              "task_mean_power_rmse_w": sqrt(sum(e * e * s for e, s in weighted) / duration) if duration else None,
+                              "task_mean_power_bias_w": sum(e * s for e, s in weighted) / duration if duration else None}
+        summaries[name] = {"planned": len(rows), "paired": len(paired),
+                           "outcomes": {key: outcomes[key] for key in ("won", "lost", "neutral")},
+                           "statuses": dict(Counter(row["diagnostic"]["status"] for row in rows)), "scores": scores}
+    return {"schema": POLICY, "operational_use": False, "statistical_acceptance": "not_evaluated",
+            "accuracy_claim": "none", "tasks": tasks, "strata": summaries,
+            "recommendation": "Keep shadow-only; archive qualified prospective pairs before judging benefit.",
+            "limitations": ["Output-mean perturbation, not a physics rerun or cloud-motion model.",
+                            "Short leads need whole original measured intervals; no clipped meter energy.",
+                            "Task-weighted descriptive scores, not independent samples or acceptance gates.",
+                            "Hashes prove integrity, not physical source quality or missing forecast attempts."]}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("plan", type=Path)
+    parser.add_argument("--site-json", type=Path, required=True)
+    parser.add_argument("--forecast-originals", type=Path, required=True, help="Existing originals/ directory, read only")
+    parser.add_argument("--source", required=True)
+    parser.add_argument("--study-checkout", type=Path, required=True)
+    satellite = parser.add_mutually_exclusive_group(required=True)
+    satellite.add_argument("--satellite-live-root", type=Path)
+    satellite.add_argument("--satellite-export", type=Path)
+    parser.add_argument("--actual-captures", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    inputs = (args.plan, args.site_json, args.forecast_originals, args.study_checkout,
+              args.satellite_live_root, args.satellite_export, args.actual_captures, Path(__file__))
+    try:
+        validate_output(args.output, args.forecast_originals, inputs)
+        for directory in (args.study_checkout, args.satellite_live_root):
+            if directory is not None:
+                validate_output(args.output, directory, inputs)
+        if args.output.exists():
+            raise ValueError("Output must be new; existing evidence is never replaced")
+        plan, site = read_json(args.plan), SiteConfig.from_dict(read_json(args.site_json))
+        events = forecast_events(args.forecast_originals, args.source)
+        attempts = load_satellite(args, site)
+        if args.actual_captures.stat().st_size > MAX_INPUT:
+            raise ValueError("Actual capture input exceeds byte budget")
+        with args.actual_captures.open(encoding="utf-8") as stream:
+            actual_captures = [json.loads(line) for line in stream]
+            actuals = [ActualRecord.from_dict(row) for row in actual_records_from_captures(
+                actual_captures, as_of=timestamp(plan["as_of"]))]
+        report = compare(plan, site, events, attempts, actuals)
+        report["source"] = args.source
+        report["input_inventory"] = {"forecast_events": len(events), "satellite_attempts": len(attempts),
+                                     "satellite_failures": sum(bool(row.error) for row in attempts),
+                                     "actual_intervals": len(actuals)}
+        report["actual_capture_revision_exclusion_counts"] = dict(Counter(
+            reason for capture in actual_captures
+            if max(timestamp(capture["retrieved_at"]), timestamp(
+                (capture["normalization"].get("quality_provenance") or {}).get("validated_at", capture["retrieved_at"]))) <= timestamp(plan["as_of"])
+            for excluded in capture["normalization"]["excluded"]
+            for reason in excluded["reasons"]))
+        report["input_sha256"] = {"plan": hashlib.sha256(canonical_bytes(plan)).hexdigest(),
+                                  "site": hashlib.sha256(canonical_bytes(site.to_dict())).hexdigest(),
+                                  "forecast_events": hashlib.sha256(canonical_bytes(events)).hexdigest(),
+                                  "actual_captures": hashlib.sha256(args.actual_captures.read_bytes()).hexdigest()}
+        report["script_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+        report["comparison_software"] = software_provenance()
+        report["core_sha256"] = hashlib.sha256((ROOT / "custom_components/adaptive_solar/core/satellite_nowcast.py").read_bytes()).hexdigest()
+        report["input_sha256"]["satellite"] = (
+            hashlib.sha256(args.satellite_export.read_bytes()).hexdigest() if args.satellite_export else
+            hashlib.sha256(canonical_bytes(sorted(path.name for path in
+                args.satellite_live_root.glob("captures/*/*.json.gz")))).hexdigest())
+        report["study_parser_sha256"] = {name: hashlib.sha256((args.study_checkout / "scripts" / name).read_bytes()).hexdigest()
+                                         for name in ("collect_irradiance_live.py", "collect_irradiance_sources.py",
+                                                      "irradiance_common.py")}
+        body = json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n"
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        # Exclusive creation also closes the existing-output race; never replace.
+        with args.output.open("x", encoding="utf-8") as stream:
+            stream.write(body)
+        print(json.dumps({"planned_tasks": len(report["tasks"]), "accuracy_claim": "none"}))
+        return 0
+    except (ValueError, OSError, KeyError, TypeError, ImportError) as error:
+        print(f"Shadow comparison failed ({type(error).__name__}); verify private inputs.", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

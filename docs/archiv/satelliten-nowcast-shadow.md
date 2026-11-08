@@ -1,0 +1,220 @@
+# Satellitenzusatz als getrennten Nowcast-Shadow vergleichen
+
+Stand: 08.11.2026, separater Versuchshelfer auf Quellbasis 0.2.24.
+**Kein historischer Gütevorteil nachgewiesen; keine produktive Aktivierung.**
+Der Helfer verändert weder ForecastEngine, HA-Optionen, Messquellen, Collector,
+Timer, Lernarchive noch die getrennte MTG-Schattenkorrektur. Er wird nicht vom
+Live-Forecast importiert. Die bestehende Anleitung zum produktiven Betrieb
+benötigt daher keine neue Option; diese Seite beschreibt ausschließlich das
+neue Offlinewerkzeug.
+
+## 1. Gegenstand und belastbare Ausgangslage
+
+Verglichen werden exakt zwei Arme auf denselben **zukünftigen** Zielen:
+
+1. Die tatsächlich ausgegebene produktive Kurve `result.points[].power_w`,
+   einschließlich ihres belegten lokalen GHI-Nowcasts, Schattenkorrekturen,
+   gegebenenfalls Residualmodell und Leistungs-Nowcast. Nicht `baseline_w`,
+   reine NWP-Physik oder ein nachträglich mit aktuellem Wetter rekonstruierter Arm.
+2. Dieselbe Kurve plus eine kleine, zeitlich abklingende Satellitenzusatzkorrektur.
+
+Die lesend geprüften lokalen Studienexporte reichen für einen historischen
+Vergleich dieser Definition **nicht** aus:
+
+| Vorhandener Beleg | Ergebnis / Grenze |
+| --- | --- |
+| Live-Export der Anschlussprüfung vom 08.11. | 73 vollständige originale Satellitenversuche, 07.11.20:18:50 bis 08.11.08:30:09 UTC; alle hier vorhanden ohne Fehlerstatus |
+| Erneuter Original-/Parsercheck | Capture-/Bodyhashes und normalisierte native Zellen geprüft; Alter der jeweils neuesten vollständigen Zelle bei Empfang ungefähr 624–1210 s, Median 1113 s |
+| Derselbe Live-Export | 1475 Capture-Receipts, aber keine archivierte produktive Forecastkurve; die enthaltenen Qualitätsrollen sind kein Ersatz für `result.points` |
+| Getrennter Host-Projektionsexport | 1603 native Forecastframes mit Eingaben/Receipts, **0** vollständige `result`-Objekte; die vollständigen Forecastbatches wurden damals am Host geprüft, sind damit nicht hier lokal rekonstruiert |
+
+Das ist eine begrenzte Bestandsaufnahme, **keine** Aussage, dass vollständige
+Originale anderswo nicht existieren. Nachträglich beschaffte Satellitenarchive,
+Providerläufe oder alte Schatten-Walk-forward-Ergebnisse ergänzen die fehlende
+damalige operative Baseline nicht. Originale und Studiencheckout blieben erhalten;
+es gab keinen neuen Netz-/HA-Abruf und keine Neusammlung.
+
+Es wurden hier folglich keine realen Gewinn-/Verlustzahlen und keine
+Verbesserungsprozente berechnet. Der Mechanismustest enthält ausdrücklich einen
+Verlust bei bereits richtiger Baseline, einen Gewinn und neutrale Fälle. Das sind
+synthetische Gegenbeispiele, keine empirische Rangfolge. Schon das hohe Alter
+relativ zur Abklingzeit begrenzt den denkbaren Zusatz; es beweist keinen Nutzen.
+
+## 2. Feste, nicht an PV-Fehler angepasste Politik
+
+Kennung: `satellite-increment-shadow-v1`. Ausschließlich das explizite Produkt
+`dwd_sis_europe_africa_v4`; keine Produkt-/Memberauswahl nach Ergebnis. Quellenpfad
+und native Interpretation stammen aus dem vorhandenen Studiencollector
+`scripts/collect_irradiance_live.py` und dessen
+`collect_irradiance_sources.parse_satellite`.
+
+Für eine vollständig empfangene native Zehnminutenzelle und die bereits in der
+Originalausgabe belegte lokale GHI-Beobachtung gilt:
+
+```text
+k_sat   = Satelliten-GHI-Mittel / Haurwitz-Mittel derselben Originalzelle
+k_local = lokale GHI-Beobachtung / Haurwitz am originalen Beobachtungszeitpunkt
+d       = clip(k_sat / k_local - 1, -0.15, +0.15)
+P_shadow = clip(P_original * (1 + d * mittlere_Zeitgewichtung), 0, Ausgangskappe)
+```
+
+Die Zeitgewichtung ist das analytische Intervallmittel von
+`exp(-(t - satellite_cell.end)/1800s)`, nur bis **90 Minuten nach Zellenende**.
+Bei Ausgabe höchstens 60 Minuten alte Satellitenzellen sind zulässig. Das Alter
+beginnt **nicht** beim Empfang neu. Gleichheit beider Clear-Sky-Indizes bedeutet
+Zusatz null: Der originale NWP-/GHI-Gain wird niemals nochmals multipliziert.
+
+Weitere Grenzen:
+
+- Nur Zellen mit allen vier ursprünglichen Komponenten GHI/DHI/direct/DNI;
+  fehlende Werte bleiben fehlend, auch nachts. Lediglich GHI wird hier für den
+  Zusatz verwendet; keine neue gemessene DNI-/DHI-Zerlegung wird behauptet.
+- Lokale GHI höchstens fünf Minuten alt, bekannte Stufe, keine zukünftige
+  Beobachtung. Angewandte `ghi_regime`, Beobachtungswert und ursprüngliches
+  Beobachtungsalter müssen **in den Originalfeatures dieser Stufe** passen.
+  Eine konfigurierte Sensorentität oder aktuelle Zustandsabfrage genügt nicht.
+- Sonnenhöhe mindestens 15°, beide Clear-Sky-Referenzen mindestens 150 W/m²,
+  lokale GHI mindestens 50 W/m². Nicht-GHI-Zellen erhalten keinen Zusatz.
+- PV-Leistung, Energie, Batterie oder Abregelungsflags werden **nicht** als
+  Wolken-/Strahlungsproxy verwendet. Die operative Baseline bleibt unverändert;
+  ihre eigenen eventuellen Leistungskorrekturen werden nicht erneut abgeleitet.
+- Neuester bis Cutoff bekannter Satellitenversuch nach Anfragezeit, einschließlich
+  verspätet bekannter Fehler. Neueste abgeschlossene Zelle dieses Versuchs;
+  fehlt ihr eine Komponente, kein Rückgriff auf ältere erfolgreiche Zellen.
+  Empfang nach Cutoff ist erst später verfügbar. Gleichzeitige Widersprüche
+  werden abgewiesen. Es gibt keine nominell zurückdatierte Produktlatenz.
+
+Diese Konstanten sind eine konservative **Versuchshypothese**, keine geschätzte
+optimale Politik. Haurwitz ist eine geometrische Referenz, kein kalibriertes
+Pyranometer. Der Zusatz arbeitet auf ausgegebenen Leistungsmitteln, nicht erneut
+an Einstrahlung, Temperatur, Transposition und Clipping vor dem Ausgang. Insbesondere
+nahe der Kappe ist das nur eine begrenzte Approximation. Keine kalibrierten
+Unsicherheitsbänder und kein Cloud-motion-/Advektionsmodell werden ergänzt.
+
+## 3. Ausführbarer prospektiver Pfad ohne neuen Collector
+
+Voraussetzungen sind **bereits explizit freigegebene** bestehende Archivierungen:
+
+- Vollständige Hashoriginale des normalen Forecastjournals einschließlich
+  referenzierter `forecast_payload_chunk`-Ereignisse. Ein bewusst begrenzter
+  eingefrorener Export genügt; maximal 10.000 Batches / 256 MiB expandierter JSON.
+  Die CLI verwendet nur den vorhandenen reinen Originalvalidator, niemals den
+  schreibenden `ArchiveStore`-Konstruktor, SQLite oder einen neuen Exportdienst.
+- Bestehende native Live-Captures des Studiencollectors. Die CLI importiert nur
+  dessen Parser/Reader aus dem ausdrücklich angegebenen Studiencheckout, ohne
+  Netzaufruf oder Bytecode-Schreibzugriff dort. Alternativ liest sie einen
+  vorhandenen Export mit `full_original_satellite_due_captures`; Capturehashes,
+  Rohbodyhashes, Konfiguration und Normalisierung werden erneut geprüft.
+- Unveränderte numerische `SiteConfig` dieser Quelle und Stufe; zugehörige
+  physische Messgrenzen und Qualitätsbelege müssen extern geklärt sein.
+- Validierte Recorder-Captures als JSONL mit ihren bestehenden Qualitätsrevisionen.
+  Der vorhandene Adapter `actual_records_from_captures` bleibt maßgeblich.
+  Späte Invalidierungen werden nicht von Inline-Positivlabels umgangen.
+
+Vor neuer Messung Origins, Stufen, Zeitraum und Planhash einfrieren, beispielsweise
+09/12/15 Uhr lokal an allen geplanten Tagen, nicht nur an Tagen mit Daten.
+Beispiel für **einen** Demonstrationstag; für eine echte Studie sämtliche
+geplanten Tage/Stufen vorab aufführen:
+
+```json
+{
+  "schema": "satellite-nowcast-shadow-plan-v1",
+  "as_of": "2026-11-11T12:00:00+01:00",
+  "origins": [
+    {"cutoff": "2026-11-10T09:00:00+01:00", "inverter_id": "example_stage"},
+    {"cutoff": "2026-11-10T12:00:00+01:00", "inverter_id": "example_stage"},
+    {"cutoff": "2026-11-10T15:00:00+01:00", "inverter_id": "example_stage"}
+  ]
+}
+```
+
+```bash
+.venv/bin/python scripts/compare_satellite_nowcast.py data/shadow-plan.json \
+    --site-json data/site.json \
+    --forecast-originals data/frozen-host-export/originals \
+    --source example_source \
+    --study-checkout /path/to/offline-irradiance-study \
+    --satellite-live-root /path/to/existing-live-archive \
+    --actual-captures data/actual-captures.jsonl \
+    --output artifacts/satellite-shadow/report.json
+```
+
+`--satellite-export data/existing-live-export.json.gz` ersetzt bei Bedarf
+`--satellite-live-root`. Eingabearchive und Studiencheckout sind nur lesend;
+Berichte müssen außerhalb liegen und neu sein. Eingabe-/Skript-/Parserhashes
+und die lokale numerische Softwareprovenienz werden im Bericht gebunden.
+Der Befehl startet keine Sammlung und verdrahtet
+keinen Kandidaten mit der Integration.
+
+## 4. Ziele, Fehlmengen, neutrale Ergebnisse und Empfehlung
+
+Je Origin werden die festen Kurzleadklassen **0–60, 60–120, 120–180 Minuten** und
+separat die Energie von Cutoff bis zur nächsten lokalen Mitternacht ausgewiesen.
+Die Stundenklassen entsprechen der bestehenden Recorderauflösung; sie erfinden
+keine feinere Messung. Nach 120 Minuten ist der Zusatz definitionsgemäß null.
+Resttag und Kurzklassen sind überlappende **separate** Aufgaben und werden nicht
+als zusätzliche einmalige Erzeugung oder unabhängige Stichproben gepoolt.
+Beide DST-Wechsel behalten 23-/25-Stunden-Tage und echte UTC-Dauern.
+
+Nur Prognosemittel dürfen am Cutoff beziehungsweise an Aufgabengrenzen geteilt
+werden. Bereits vergangene Energie wird nie bewertet. Messmittel/Zählerdeltas
+werden nicht zerschnitten: Bei Cutoff 09:00:01 kann ein Recorder-Stundenwert
+09–10 Uhr weder die fehlende Sekunde noch ein neues Restintervall belegen.
+Solche Aufgaben bleiben fehlend. Ein vorab festgelegtes Vollstundenraster und
+rechtzeitig archivierte frische Forecast-/GHI-Eingaben sind deshalb praktisch
+wichtig; die CLI erzeugt sie nicht durch Refreshs. Auch Nacht und Tagesende
+brauchen explizite vollständige Forecast-/Istabdeckung, keine ergänzten Nullen.
+
+Je Stufe/Klasse nennt der Bericht geplante/gepaarte Aufgaben, Statusgründe,
+gewonnene/verlorene/neutrale Aufgaben, Energie-MAE/RMSE/Bias und dauergewichtete
+Fehler der **Aufgaben-Mittelleistung**. Letztere sind keine feinaufgelösten
+innerstündlichen Leistungsfehler. Der Resttag verwendet eine vollständig
+abgedeckte Gesamtsumme, keine historischen Tagesanteile. Verluste verschwinden
+nicht in der Gesamtsumme anderer Origins. Fehlende Original-Baseline, ungeeignete
+GHI-Provenienz, Istlücken und Abregelung bleiben explizit ausgeschlossen.
+Die Ausschlussgründe der validierten Ist-Capture-Revisionen bleiben zusätzlich
+gezählt; diese Revisionszähler sind keine Anzahl unabhängiger Messstunden.
+
+Satellitenausfall/Alterssperre ergibt bei gültiger GHI-Baseline einen **neutralen
+Fallback**, keinen Ausfall der produktiven Baseline. Die Statuszähler unterscheiden
+diesen Fallback von echtem Quellengebrauch und neutraler Übereinstimmung. Neuere
+leere Forecasts dürfen ältere Erfolge nicht freigeben. Nicht aufgezeichnete
+Forecastversuche kann auch dieser Reader nicht rekonstruieren.
+
+**Empfehlung:** Shadow-only belassen. Ohne vollständige echte Baselines und
+qualifizierte Paare weder Vorteil behaupten noch den Zusatz aktivieren. Kein
+Signifikanztest und keine Annahmeentscheidung werden durchgeführt;
+`statistical_acceptance=not_evaluated` bleibt ausdrücklich im Bericht.
+Für einen späteren Gütenachweis gelten weiterhin die vollständigen Origins,
+stratumweisen Mindesttage und die getrennten Qualitäts-/Statistikgates der
+[Validierungsregeln](../entwicklung/validierung.md), nicht ein erfolgreicher
+CLI-Lauf oder eine grüne Testsuite.
+
+## 5. Prüfungen und Quellen
+
+`tests/test_satellite_nowcast.py` prüft unter anderem No-double-gain, negative und
+positive begrenzte Zusätze, Abklingen/Integration, alte/unvollständige Zellen,
+späte Fehler, fehlende GHI-Provenienz, PV-Unabhängigkeit, Originalerhalt,
+fehlende neuere Forecasts, beide DST-Wechsel, fehlende Messrandanteile sowie
+Gewinn-/Verlust-/Neutralberichte und den CLI-Pfad ohne brauchbare Baseline.
+
+Ausgeführt: **31 neue Verhaltenstests**, mit den bestehenden Engine-, Evaluations-
+und Vergleichsarchivtests insgesamt **150 erfolgreich**, sowie Ruff auf den drei
+neuen Pythondateien. Ein zusätzlicher echter CLI-Probelauf gegen den vorhandenen
+Studienparser und alle 73 Satellitenversuche, aber mit ausdrücklich leerem
+Forecast-/Ist-Eingang, endete erfolgreich mit vier geplanten Aufgaben und null
+Paaren. Das prüft den ausführbaren Abgrenzungspfad, keinen Prognosegewinn.
+
+- [Originalarchive und Replay](archivbetrieb.md)
+- [Vergleichsarchiv: operative Ausgabe versus Baseline](../technik/model-comparison-archive.md)
+- [Messfenster und Originaldeltas](../technik/measurement-learning.md)
+- [Messgültigkeit](../technik/measurement-validity.md)
+- [Recorderqualifikation](istwert-qualitaetsadapter.md)
+- [Open-Meteo Satellite Radiation API](https://open-meteo.com/en/docs/satellite-radiation-api)
+- [pvlib Haurwitz](https://pvlib-python.readthedocs.io/en/stable/reference/generated/pvlib.clearsky.haurwitz.html)
+
+Die Quellen-/Produktinterpretation wurde am vorhandenen Studiencode und den
+Originalantworten gegengeprüft, nicht durch einen neuen Verfügbarkeits- oder
+Lizenztest. Aktuell keine zusätzliche Quelle oder Bibliothek nötig. Der fehlende
+Beleg sind archivierte produktive GHI-Forecastkurven plus passende qualifizierte
+Istintervalle, nicht noch ein paralleler Satelliten-/HA-Collector.
