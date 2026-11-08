@@ -1,6 +1,7 @@
 # Datenschutz und Datenflüsse von Adaptive Solar
 
-Stand: 06.11.2026; beschrieben ist der veröffentlichte Funktionsstand 0.2.24, keine
+Stand: 08.11.2026; beschrieben ist der veröffentlichte Funktionsstand 0.2.24 mit
+ausdrücklich getrennten MTG-Ergänzungen des **lokalen Builds 0.2.25**, keine
 Datenschutzbewertung aller anderen Integrationen der jeweiligen HA-Installation.
 Die ausdrücklich markierte Schattenfenster-Ergänzung beschreibt den veröffentlichten
 Vertrag für den veröffentlichten und installierten Stand
@@ -13,7 +14,8 @@ oder Änderung der Datenflüsse.
 
 ## 1. Externe Verbindungen
 
-**Neuer optionaler MTG-MVP:** Die HA-Integration liest eine private lokale
+**Optionaler MTG-MVP nur im lokalen Build 0.2.25, nicht Release 0.2.24:** Noch
+kein produktiver Aktivierungsnachweis. Die HA-Integration liest eine private lokale
 Eingabedatei, ohne selbst eine zusätzliche Satellitenverbindung aufzubauen. Ein
 ausdrücklich eingerichteter vorhandener externer Collector fragt dafür die
 Open-Meteo Satellite Radiation API mit Standortkoordinaten, Produktkennung,
@@ -64,7 +66,7 @@ können weiter wiederholt werden. [Cache- und Fehlerdiagnosen](../technik/foreca
 
 ## 2. Lokale Daten
 
-Bei opt-in-MTG kommt genau ein separater fester Store
+Nur im lokalen Build 0.2.25 kommt bei opt-in-MTG genau ein separater fester Store
 `adaptive_solar.<entry_id>.mtg_shade_v1` mit OUTPUT-RAW-/MTG-Tabellen, Quellenbindung
 und Fallbackbeginn hinzu. Er verändert den bisherigen RAW-Store nicht. Seine
 Fenster unterliegen denselben Größen-/Freigabegrenzen wie die alte Tabelle.
@@ -241,9 +243,13 @@ Lern-/Recorder-/Sicherungsdaten oder optionale Exportpuffer und externe Archive
 gelöscht werden.
 
 Für vollständige Löschung zuerst Verbraucher und Sicherungsbedarf klären, dann den
-Eintrag entfernen und seine drei exakten Storekeys (Primary, Vergleichsarchiv und
-nur lesender Legacy-Key) sowie Recorder-/Backupkopien in einen getrennten administrativen
-Löschplan aufnehmen. Beim optionalen Export auch das eintragsspezifische Pufferverzeichnis,
+Eintrag entfernen und seine exakten Storekeys in einen getrennten administrativen
+Löschplan aufnehmen: Primary `adaptive_solar.<entry_id>.history_v2`, Vergleichsarchiv
+`adaptive_solar.<entry_id>.comparison_v1` und nur lesender Legacy-Key
+`adaptive_solar.<entry_id>`. Falls jemals MTG verwendet wurde, zusätzlich den vierten
+Key `adaptive_solar.<entry_id>.mtg_shade_v1` einschließlich Quellenbindung,
+Fallbackbeginn und DC-Lernproben berücksichtigen; Abschalten löscht ihn nicht.
+Auch Recorder-/Backupkopien gehören in den Plan. Beim optionalen Export das eintragsspezifische Pufferverzeichnis,
 externe Originale, eingefrorene Datasets und deren Sicherungskopien berücksichtigen. Keine pauschale Löschung
 von `.storage` und keine direkten Änderungen laufender HA-internen Daten als
 Installationsanleitung verwenden. Es gibt derzeit keine eigene Schaltfläche für

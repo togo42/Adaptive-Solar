@@ -6,7 +6,9 @@ historische Testangaben stehen in den [Prüfnachweisen](../entwicklung/pruefnach
 werden vom Betreiber auf der eigenen Installation ausgeführt. Projektprüfungen und
 ein vorhandenes Release ersetzen die Prüfung der eigenen Plattform nicht.
 
-**Neuer MTG-MVP:** Bei einem gezielten lokalen Rollout zuerst den tatsächlich
+**Lokaler Build 0.2.25, nicht im Marketplace-Release 0.2.24 enthalten:**
+MTG-MVP und native Ganzstück-Teilstützung sind neue Quellfunktionen; diese
+Anleitung behauptet noch keine Aktivierung. Bei einem gezielten lokalen Rollout zuerst den tatsächlich
 installierten Stand prüfen; niemals den älteren Studiencheckout über eine neuere
 Produktion kopieren. Die Umsetzung basiert auf 0.2.24 und lässt dessen native
 ML-Lieferung unverändert. Komponenten, betroffene Optionen und Lernstores gezielt

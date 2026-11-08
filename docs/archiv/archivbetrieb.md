@@ -411,12 +411,17 @@ liefern die Datenbasis; sie senden keine Akku- oder HA-Regelbefehle.
 | --- | --- |
 | HA-Export je Eintrag abholen | Alle fünf Minuten |
 | Zusätzliche Wetter-/Ensembleaufnahme | Stündlich; Providerquoten und Modellupdates im Pilot prüfen |
-| Recorderrevisionen und Referenzen | Stündlich; Referenzfristen zusätzlich passend zur Auswertung |
+| Recorderrevisionen (`actuals`) | Alle sechs UTC-Stunden um 00:12, 06:12, 12:12 und 18:12 gemäß Hostvorlage |
+| Referenzprognosen (`references`) | Stündlich auf Minute 24 UTC; Referenzfristen zusätzlich passend zur Auswertung |
 | Archiv prüfen / Speicherstatus erfassen | Täglich |
 | Rollierende Wartung | Täglich nach erfolgreicher Prüfung |
 | Speicherbedarf neu bewerten | Nach drei und sechs Monaten ab Aufnahmestart |
 
 Die Befehle sind einmalige Läufe für systemd-Timer oder einen vorhandenen Scheduler.
+Die getrennten Vorlagen unter `deploy/adaptive-solar-archive-{actuals,references}.timer`
+geben diese Kadenzen vor. Ein ausdrücklich eingerichtetes stündliches Actuals-Drop-in
+würde zusätzliche Zwischenrevisionen im 72-Stunden-Rückblick erfassen; es ist nicht
+die Standardkadenz und verändert keine historische Empfangsverfügbarkeit.
 Arbeitsverzeichnis und Pythonpfad müssen zum festgehaltenen Checkout gehören.
 Je Quelle nur einen laufenden Produzenten zulassen; Timerstarts derselben
 systemd-Serviceeinheit überlappen nicht. Fehlercodes und Lücken müssen überwacht

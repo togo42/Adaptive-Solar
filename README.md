@@ -17,7 +17,8 @@ Temperatur, Wind, horizontale Globalstrahlung und PV-Leistung unterstützen
 kurzfristige Korrekturen. Ohne qualifizierte Lernhistorie bleibt die Physik aktiv.
 Ein gemeinsamer Zähler kann keine Einzelstringverluste identifizieren.
 
-**Neuer opt-in-MVP:** [MTG-Schattenlernen](docs/technik/mtg-schattenlernen.md)
+**Lokaler Build 0.2.25, nicht im Marketplace-Release 0.2.24 enthalten:**
+Der neue opt-in-MVP [MTG-Schattenlernen](docs/technik/mtg-schattenlernen.md)
 verwendet die eingefrorene Satellitenkorrektur nur für einen getrennten
 DC-Lernpfad. Rohsensor und lokaler GHI-Nowcast bleiben unverändert; RAW-Kontrolle,
 MTG-Profil und ursprünglicher Lernstand bleiben getrennt. Kleine Messlücken

@@ -161,7 +161,9 @@ folgt weder ein Nachweis durchgehender nächtlicher Quellpakete noch die Diagnos
 einer behobenen Nachtstörung oder eines dauerhaften Ausfalls.
 
 **Der neue globale Audit vom 6. November mit den am 5. November eingefrorenen
-Kriterien ist negativ: 102 von 113 Gates bestanden.** Die verbleibenden negativen Gates verlangen exakte Gleichheit mit
+Kriterien ist negativ: 102 von 113 Gates bestanden.** Die elf negativen
+Gate-Instanzen gehören zu sechs Gateklassen; mehrere Klassen werden je Eintrag
+geprüft. Sie verlangen exakte Gleichheit mit
 der alten Baseline: `no_repairs`, `eight_day0_original_states_exact`,
 `past_today_frozen_totals_curves_provenance_exact`, `shade_table_exact`,
 `solar_dashboard_exact` und `dashboard_references_exact`. Sie werden weder umdefiniert noch
@@ -169,6 +171,27 @@ ausgenommen. Eine neue fremde Solcast-Repair (`api_unavailable`) ist nicht
 freigestellt; die globale HA-Reparaturfrage bleibt gesondert offen. Es entsteht
 kein positives `integration-acceptance.json` und keine vollständige aktuelle
 Gesamtabnahme aus diesem Nachlauf.
+
+Vollständige Aufzählung der elf negativen Instanzen, ohne private Eintragskennungen.
+Eintrag A–D bezeichnet die vier Objekte in unveränderter Audit-Reihenfolge:
+
+| Nr. | Bezug | Exakter Gate-Name ohne privaten Eintragspräfix |
+| --- | --- | --- |
+| 1 | Global | `no_repairs` |
+| 2 | Global | `solar_dashboard_exact` |
+| 3 | Global | `dashboard_references_exact` |
+| 4 | Global | `eight_day0_original_states_exact` |
+| 5 | Eintrag A | `past_today_frozen_totals_curves_provenance_exact` |
+| 6 | Eintrag A | `shade_table_exact` |
+| 7 | Eintrag B | `past_today_frozen_totals_curves_provenance_exact` |
+| 8 | Eintrag B | `shade_table_exact` |
+| 9 | Eintrag C | `past_today_frozen_totals_curves_provenance_exact` |
+| 10 | Eintrag C | `shade_table_exact` |
+| 11 | Eintrag D | `past_today_frozen_totals_curves_provenance_exact` |
+
+Damit ergeben vier globale, vier Snapshot- und drei Schattentabellengates genau
+elf negative Instanzen. Die sechs Klassennamen waren keine Liste von nur sechs
+negativen Prüfungen. Zahlen, Kriterien und negative Originale bleiben unverändert.
 
 Ein unabhängiger Deltaabgleich bestätigt sämtliche alten gemessenen Intervalle
 exakt und die Tageswerte/-kurven samt Provenienz vom **30. Oktober bis 5. November**

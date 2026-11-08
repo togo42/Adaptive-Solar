@@ -1,6 +1,6 @@
 # Implementierungsvertrag für Adaptive Solar
 
-Stand: 06.11.2026; veröffentlichter und installierter Funktionsstand 0.2.24, aktueller Quellen-/Exportnachlauf erfolgreich, keine vollständige Gesamtabnahme. Veröffentlichungs- und Installationsstatus stehen in den [Releasehinweisen](../releases/release-0.2.24.md). Der optionale [Originaldatenexport](../archiv/archive-storage-contract.md) erweitert den Stand 0.2.15. Die aktuelle Implementierung ergänzt [Messkontinuität](measurement-learning.md), [Bias-Shadow](early-bias-shadow.md), [Physik-/Schattenoptionen](physics-learning-options.md), [Fehlerbehandlung/Ressourcen](forecast-resilience.md) und [Vergleichsarchive](model-comparison-archive.md). Anwenderfelder und Abläufe: [Bedienung](../anwendung/bedienung.md). Verhaltenstests: `tests/`; Prognosegüte bleibt gesondert nachzuweisen.
+Stand: 08.11.2026; Quellvertrag des lokalen Builds **0.2.25**, noch kein Marketplace-Release oder Aktivierungsnachweis. **MTG und der native Ganzstück-Teilsupport sind nicht in 0.2.24 enthalten.** Der veröffentlichte und installierte Stand 0.2.24 samt begrenztem Quellen-/Exportnachlauf bleibt in den [Releasehinweisen](../releases/release-0.2.24.md) dokumentiert; dessen vollständige Gesamtabnahme ist offen. Der optionale [Originaldatenexport](../archiv/archive-storage-contract.md) erweitert den Stand 0.2.15. Die aktuelle Implementierung ergänzt [Messkontinuität](measurement-learning.md), [Bias-Shadow](early-bias-shadow.md), [Physik-/Schattenoptionen](physics-learning-options.md), [Fehlerbehandlung/Ressourcen](forecast-resilience.md) und [Vergleichsarchive](model-comparison-archive.md). Anwenderfelder und Abläufe: [Bedienung](../anwendung/bedienung.md). Verhaltenstests: `tests/`; Prognosegüte bleibt gesondert nachzuweisen.
 
 Die unten markierte [Schattenfenster-Diagnose](schattenfenster-diagnose.md) beschreibt
 den veröffentlichten und installierten Vertrag für [0.2.24](../releases/release-0.2.24.md):
@@ -8,7 +8,7 @@ den veröffentlichten und installierten Vertrag für [0.2.24](../releases/releas
 keine vollständige Gesamtabnahme.**
 ML-Runtimeanforderungen und Dependency-Release-URL aus 0.2.23 bleiben unverändert.
 
-**Neuer opt-in-MTG-Nachtrag:** [MTG-Schattenlernen](mtg-schattenlernen.md)
+**Nur lokaler Build 0.2.25, nicht Release 0.2.24:** [MTG-Schattenlernen](mtg-schattenlernen.md)
 ergänzt ausschließlich den getrennten DC-Aufnahmepfad mit eingefrorener
 Korrektur für Clearness und P0/P1, eigener OUTPUT-RAW-/MTG-Persistenz und drei
 pro Ausgabe eingefrorenen Kontrollarmen. Physische `SiteConfig`-Fingerprints und
@@ -20,7 +20,8 @@ her. Langfristige Tabellenfreigabe und aktuelle Satellitenfrische bleiben getren
 Der neue [Nowcast-Shadow](../archiv/satelliten-nowcast-shadow.md) ist nicht live
 verdrahtet. Kurze Messunterbrechungen erhalten im Join/Fit getrennte gültige
 Ganzstücke nach dem [aktuellen Supportnachtrag](measurement-learning.md).
-Die folgenden 0.2.24-Nachweise bleiben historische Versionsaussagen.
+Die ausdrücklich als 0.2.24 gekennzeichneten Nachweise bleiben historische
+Versionsaussagen, keine Nachweise für die neuen Quellfunktionen.
 
 Die [Ablehnungsdiagnose](ablehnungsdiagnose.md) erweitert diesen
 Stand um `training_quality.rejection_details` (Schema 1). Join-Ziele stammen aus

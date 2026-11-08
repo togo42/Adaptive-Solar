@@ -12,6 +12,10 @@ negative Originale, kein Beleg für einen ML-Bootstrapfehler. Der damalige
 Gesamtaudit bleibt negativ; eine fremde HA-Repair ist gesondert offen.
 Die Ergänzung ist nicht im unveränderten Release 0.2.23 enthalten.
 
+**Getrennter lokaler Build 0.2.25:** Das unten markierte `mtg_shade`-Feld und die
+native Ganzstück-Teilstützung sind **nicht in 0.2.24 enthalten**. Noch kein
+Marketplace-Release oder produktiver Aktivierungsnachweis dieser Ergänzungen.
+
 ## 1. Anlagenaufteilung vorbereiten
 
 Eine **Ausgangsstufe** ist der unabhängig gemessene Ausgang eines AC-Wechselrichters
@@ -41,7 +45,7 @@ kurzfristige Korrekturen, kumulative Energie ermöglicht spätere Lernlabels.
 | Globalstrahlung / `irradiance_entity_id` | Optional: echte horizontale Globalstrahlung in W/m² oder kW/m², keine Beleuchtungsstärke in Lux |
 | Physik-Teilschritte / `physics_substeps` | Standard 1 = bisheriger Mittelpunkt; 2, 4, 6 oder 12 aktivieren interne Zeitintegration als Kandidaten |
 | Leistungs-Nowcast-Fenster / `power_nowcast_window_minutes` | Standard 0 = bisheriger Einzelbericht; 1–15 Minuten aktivieren die zeitgewichtete normierte Residualglättung |
-| MTG-Schattenlernen / `mtg_shade` | Neuer separater opt-in-DC-Lernpfad, Standard `{}` = aus. Objekt mit `enabled`, `inverter_id`, `power_entity_id` (DC-Ausgang) und `satellite_path`. [Einrichtung, Diagnose und Abschalten](../technik/mtg-schattenlernen.md); kein Satelliten-Nowcast-Schalter |
+| MTG-Schattenlernen / `mtg_shade` | **Nur lokaler Build 0.2.25, nicht 0.2.24:** separater opt-in-DC-Lernpfad, Standard `{}` = aus. Objekt mit `enabled`, `inverter_id`, `power_entity_id` (DC-Ausgang) und `satellite_path`. [Einrichtung, Diagnose und Abschalten](../technik/mtg-schattenlernen.md); kein Satelliten-Nowcast-Schalter |
 
 Mit `best_match` beginnen. Zusätzliche Wettermodelle werden gleichgewichtet, soweit
 sie das jeweilige Intervall gültig abdecken. Mehr Modelle sind kein belegter
@@ -222,13 +226,20 @@ Dashboardressourcen und Karten in HA-Config sind nicht Teil dieses
 Integrationsauftrags und wurden hier nicht geändert. Eine separate Liste
 angenommener ML-Ziele ist nicht Bestandteil dieses Releases.
 
-Für Lernlabels gelten mindestens 92 % Messabdeckung des ursprünglichen Ziels
+**Veröffentlichte Version 0.2.24:** Für Lernlabels gelten mindestens 92 % Messabdeckung des ursprünglichen Ziels
 und höchstens drei Minuten fehlende Zeit je Rand. Innerhalb eines Blocks mit
 nachgewiesener gleicher Kontinuitätsphase sind zusätzlich höchstens eine Sekunde
 je Lücke und zusammen fünf Sekunden je Stunde ursprünglicher Zieldauer erlaubt.
 Alte Messstücke ohne Phasenbeleg müssen exakt aneinandergrenzen. Fehlende Zeit
 liefert weder Energie noch Messdauer; [Messdatenvertrag](../technik/measurement-learning.md).
 `training_quality.policy.max_missing_edge_seconds` nennt die absolute Randgrenze.
+**Nur lokaler Build 0.2.25:** Gewöhnliche Lernziele dürfen gültige native Ganzdeltas
+über kurze echte Unterbrechungen zusammen auswählen: weiterhin mindestens 92 %
+Support und höchstens 180 Sekunden Randverlust, zusätzlich maximal **288 Sekunden
+je innerer Einzellücke**. Fehlende Zeit/Energie wird nicht ergänzt. Das lockert
+nicht die Kontinuitätsbehauptung oder verschobene Endpunktfenster; diese behalten
+die oben genannten 1-/5-Sekunden-Grenzen. Der [Nachtrag](../technik/measurement-learning.md#nur-lokaler-build-0225-kleine-echte-unterbrechungen-lokal-behandeln)
+ist kein nachträglich geändertes Lernverhalten des Releases 0.2.24.
 Kurze auffällige Zählerdifferenzen können bis zu einem echten Folgebericht
 innerhalb von höchstens 15 Minuten ab dem ursprünglichen Anker zurückgehalten werden;
 die anfängliche Energiegrenze bleibt auf die bei Ausgangsgrenze plus zehn Prozent

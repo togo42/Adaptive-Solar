@@ -1,7 +1,9 @@
 # Messdaten und Lernfenster aus echten Zählerberichten
 
 Stand: 08.11.2026; Datenvertrag ab Version 0.2.15 mit Ergänzungen bis 0.2.22
-und dem folgenden neuen Ganzstück-Supportnachtrag.
+und dem ausdrücklich getrennten Ganzstück-Supportnachtrag des lokalen Builds
+**0.2.25**. Dieser Nachtrag ist **nicht im Marketplace-Release 0.2.24 enthalten**;
+noch kein Aktivierungsnachweis des lokalen Builds.
 [Veröffentlichungsstatus](../releases/release-0.2.22.md). Die beschriebenen
 Softwareprüfungen belegen Datenverarbeitung, keine physische Zählerqualität,
 produktive Aktivierung oder bessere Prognosen.
@@ -50,7 +52,11 @@ Support. Unverändert gelten mindestens 92 % Abdeckung, höchstens 180 Sekunden
 Verlust je Rand und mindestens 30 Minuten ursprüngliche Zieldauer. Fehlende
 Randenergie wird nicht interpoliert.
 
-### Neuer Nachtrag: kleine echte Unterbrechungen lokal behandeln
+### Nur lokaler Build 0.2.25: kleine echte Unterbrechungen lokal behandeln
+
+Release 0.2.24 behält die streng zusammenhängende Phasenauswahl mit den oben
+genannten 1-/5-Sekunden-Grenzen. Die folgende **288-Sekunden-Regel** und der lokale
+Ausschluss ganzer konfliktberührter Stücke beschreiben nur den neuen Quellstand.
 
 Für gewöhnliche Zielzellen können mehrere **unabhängig gültige native
 Ganzdeltas** gemeinsam Support bilden, auch vor und nach einer beobachteten
