@@ -1,5 +1,6 @@
 """The production runner reuses one collector and only transfers real receipts."""
 import builtins
+import asyncio
 from contextlib import redirect_stdout
 import io
 import json
@@ -170,3 +171,37 @@ def test_public_ssh_writer_preserves_suffix_and_file_guards(tmp_path, unsafe):
     assert target.read_bytes() == before
     assert original.read_bytes() == b'original data'
     assert not list(folder.glob('.mtg-*'))
+
+
+@pytest.mark.parametrize('failed_attempt', [False, True])
+async def test_response_latency_does_not_stretch_satellite_clock_to_three_ha_polls(tmp_path, monkeypatch, failed_attempt):
+    from scripts import collect_mtg_shade as runner
+
+    class Finished(Exception):
+        pass
+
+    clock = SimpleNamespace(now=0.0)
+    calls = []
+
+    async def sleep(seconds):
+        clock.now += seconds
+
+    async def poll(*args, satellite_due):
+        if len(calls) == 3:
+            raise Finished
+        calls.append((clock.now, satellite_due))
+        clock.now += 2.0  # Nonzero real acquisition/response latency.
+        return {'status': 'transport_error' if failed_attempt else 'ok'}, []
+
+    monkeypatch.setattr(runner, 'asyncio', SimpleNamespace(
+        get_running_loop=lambda: SimpleNamespace(time=lambda: clock.now), timeout=asyncio.timeout,
+        sleep=sleep, to_thread=asyncio.to_thread))
+    collector = SimpleNamespace(aiohttp=SimpleNamespace(ClientTimeout=lambda **_: None, ClientSession=lambda **_: Session()),
+                                collect_poll=poll)
+    archive = SimpleNamespace(root=tmp_path, guard=MagicMock(),
+                              persist=lambda *_: {'capture_path': 'synthetic-capture.json.gz'})
+    monkeypatch.setattr(runner, 'publish_capture', lambda *_: True)
+    with pytest.raises(Finished):
+        await runner.run(collector, {'interval_seconds': 300, 'satellite_interval_seconds': 600},
+                         {}, archive, tmp_path / 'output.json')
+    assert calls == [(0.0, True), (300.0, False), (600.0, True)]

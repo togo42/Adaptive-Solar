@@ -158,6 +158,11 @@ muss ausdrücklich gesetzt sein, alternativ genau ein Versuch mit `--once`.
 Der Runner hat keinen versteckten 48-Stunden-Ablauf; Archivgrößen- und
 Freiplatzgrenzen des vorhandenen Readers bleiben strikt. Ein schlanker neuer
 Produktionsarchiveingang erhält die alten versiegelten Pilotoriginale.
+Die Satellitenuhr wird am tatsächlichen Beginn des Versuchs verankert, nicht am
+späteren Antwortende: Bei 300 Sekunden HA- und 600 Sekunden Satellitenintervall
+wird die Satellitenabfrage auch mit Antwortlatenz jeden zweiten regulären Poll
+fällig, statt unbemerkt auf 900 Sekunden zu rutschen. Fehlversuche zählen ebenso;
+kein Zusatzretry, keine parallele Abfrage oder Änderung der echten Empfangszeiten.
 
 ```bash
 .venv/bin/python scripts/collect_mtg_shade.py \

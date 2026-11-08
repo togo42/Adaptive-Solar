@@ -140,7 +140,10 @@ async def run(collector, config, auth, archive, output, *, once=False, ssh_host=
             polls += 1
             if due:
                 attempts += 1
-                satellite_at = loop.time() + config["satellite_interval_seconds"]
+                # Anchor cadence to the actual attempt's start, not its later
+                # response. Otherwise any latency misses the 600s HA poll and
+                # silently stretches a 300s/600s schedule to 900s.
+                satellite_at = started + config["satellite_interval_seconds"]
                 await asyncio.to_thread(publish_capture, archive.root / status["capture_path"], output)
             if ssh_host is not None and Path(output).is_file():
                 try:
