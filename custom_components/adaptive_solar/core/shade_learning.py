@@ -221,13 +221,23 @@ def evaluate_mtg_shade_step(
             correction_status = "physics_unavailable"
         if correction_status != "corrected":
             corrected = None
-    inputs = {**stage_input, "ghi_w_m2": corrected}
+    correction_candidate = corrected
     # shade_reference_powers selects the latest site GHI across all stages. Raw
     # copies on another stage must not conflict with this corrected observation.
     corrected_observations = tuple(replace(obs, ghi_w_m2=None) for obs in observations if obs.ghi_w_m2 is None
                                    or any(getattr(obs, name) is not None for name in ("power_w", "temperature_c", "wind_m_s")))
     if corrected is not None:
-        corrected_observations += (Observation(stamp, inv.id, ghi_w_m2=corrected),)
+        try:
+            corrected_observation = Observation(stamp, inv.id, ghi_w_m2=corrected)
+        except ValueError:
+            # Keep the frozen correction and Observation contracts unchanged.
+            # An inadmissible candidate rejects ONLY this MTG learning sample;
+            # clipping it would silently introduce a different correction model.
+            corrected = None
+            correction_status = "corrected_ghi_outside_observation_contract"
+        else:
+            corrected_observations += (corrected_observation,)
+    inputs = {**stage_input, "ghi_w_m2": corrected}
     decision = evaluate_shade_step(
         config, inv, forecasts, now, corrected_observations, shading, inputs,
         solar_position_fn=sun_at, clear_sky_ghi_fn=clear_sky_ghi_fn,
@@ -235,6 +245,7 @@ def evaluate_mtg_shade_step(
     )
     return {"decision": decision, "irradiance": {
         "status": correction_status, "raw_ghi_w_m2": raw, "corrected_ghi_w_m2": corrected,
+        "correction_candidate_w_m2": correction_candidate,
         "ghi_time": stamp, "satellite_status": snapshot.status,
         "satellite_received_at": snapshot.received_at,
         "satellite_latest_complete_end": snapshot.latest_complete_end,

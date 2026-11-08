@@ -24,6 +24,15 @@ GHI_korr = min(3 * GHI_roh,
                GHI_roh * (1 + 4 * f_direct * exp(-0.104 * Sonnenhöhe)))
 ```
 
+`Sonnenhöhe` ist in **Grad** einzusetzen. Die Formel wird nur innerhalb der
+oben genannten geschlossenen Höhenstützung angewendet; außerhalb entsteht keine
+MTG-Lernprobe. Der unveränderte Observation-Vertrag erlaubt GHI bis 1600 W/m².
+Überschreitet der unverändert berechnete Korrekturkandidat diese Grenze, wird die
+Probe mit `corrected_ghi_outside_observation_contract` verworfen – **kein
+Clipping und keine Erweiterung des Modells**. `correction_candidate_w_m2` hält
+den berechneten Wert fest, `corrected_ghi_w_m2=null` dessen Nichtverwendung.
+RAW-Forecast und getrennte OUTPUT-RAW-Kontrolle gehen dadurch nicht verloren.
+
 Die bestehenden Aufnahmegates bleiben: Höhe ≥10°, Haurwitz ≥50 W/m²,
 Clearness ≥0,6, frische nicht restaurierte GHI/Leistung, Paarabstand ≤5 Minuten,
 gültige ungedrosselte Messung, ausreichender Direktanteil und Abstand zur Kappe.
@@ -53,7 +62,12 @@ von `SiteConfig`. Standard `{}` bedeutet aus. Beispiel mit fiktiven Kennungen:
 
 Es ist genau eine vorhandene DC-Stufe mit Energie- und lokaler GHI-Bindung
 erforderlich. Der Pfad liegt relativ zum HA-Konfigurationsverzeichnis unter
-`adaptive_solar_inputs/`; keine URL, Pfadtraversierung oder Symlinks.
+`adaptive_solar_inputs/`; keine URL oder Pfadtraversierung. Nur der vom nativen
+HA-Aufrufer ausdrücklich übergebene `hass.config.config_dir` darf selbst ein
+Installationsalias sein: dieser Root wird strikt kanonisiert, **nicht** der
+relative Inputsuffix. Symlinks innerhalb von `adaptive_solar_inputs/` und auf
+der Zieldatei bleiben verboten. Standalone-Leser ohne ausdrücklich vertrauten
+Konfigurationsroot behalten die strikte Prüfung aller Pfadvorfahren.
 
 **Abschalten:** Dasselbe Objekt mit `"enabled": false` über den Optionsdialog
 speichern. Nur dieser Eintrag wird neu geladen. Der alte RAW-Pfad einschließlich
@@ -79,7 +93,25 @@ Residualmodell und Leistungs-Nowcast bewusst nicht auf die neue Schattenbaseline
 bisherigen operativen Pfad. Diese Änderung der aktiven Baseline ist sichtbar,
 nicht als reine Diagnose getarnt.
 
-Jeder Originalexport enthält unter `mtg_shade.arms` drei echte Enginekurven auf
+Die GHI-Definitionen haben bewusst verschiedene Aufgaben: korrigierte GHI nur
+für die momentane Transmissionsaufnahme (Clearness und P0/P1), unveränderte
+lokale Roh-GHI für den zeitlich abklingenden operativen GHI-Nowcast. Die
+Satellitenkorrektur wird **nicht** nochmals als Gain an die Forecastengine
+übergeben. Alle drei Vergleichsarme erhalten identische rohe Umweltbeobachtungen;
+sie unterscheiden sich nur in ihrer Schattentabelle. Das belegt Isolation,
+nicht die Güte dieser Kombination: eine mögliche Verzerrung aus lokalem
+GHI-Nowcast und dauerhaftem Profil bleibt empirisch zu prüfen. Eine zweite
+Korrektur, Deaktivierung des GHI-Nowcasts oder ein neuer Fit wird daraus nicht
+stillschweigend abgeleitet.
+
+Scheitert der optionale MTG-Rechenschritt unerwartet, bleibt der bereits
+berechnete originale RAW-Forecast erhalten (`original_raw_error_fallback`,
+`mtg_step_failed`). Teilweise bearbeitete MTG-Tabellen werden nicht übernommen;
+der Export markiert den Ausfall mit leerem `arms` statt erfundenen Kurven.
+Status/Log nennen ausschließlich den Fehlertyp, keinen privaten Exceptiontext.
+
+Jeder erfolgreich berechnete MTG-Originalexport enthält unter `mtg_shade.arms`
+drei echte Enginekurven auf
 identischem Wetter und identischen Umweltbeobachtungen, ohne Residual- und
 Power-Nowcast: `no_profile`, `output_raw`, `output_mtg`. Dazu gehören die **am
 jeweiligen Ausgabeorigin eingefrorenen** Tabellen, Fenster und Lernentscheidungen.
@@ -143,6 +175,18 @@ des Collectors wird weiterverwendet, nicht neu erfunden. Optional kann
 strikter Hostprüfung ausschließlich die feste HA-Eingabedatei atomar übertragen.
 Keine automatische Einrichtung von Zugangsdaten, kein Hostkey-Akzeptieren.
 
+Die unveränderte öffentliche SSH-Publishervorlage verlangt auf dem SSH-Ziel
+einen symlinkfreien `/config`-Pfad. Ein SSH-App-Alias `/config → /homeassistant`
+erfüllt diese Voraussetzung **nicht**; ein laufender Collector allein belegt
+deshalb keine erfolgreiche Zustellung. Für einen solchen konkreten Bestand
+ist ein gesondert geprüfter Transportadapter erforderlich, der ausschließlich
+den bekannten Konfigurationsroot kanonisiert, den kanonischen Zielroot explizit
+bindet und sämtliche Suffix-/Datei-/Größen-/Schema-/Atomic-/Readbackgates erhält.
+Keine allgemeine Symlinkerlaubnis, kein Dockerzugriff oder Abschalten eines
+App-Schutzmodus als stillschweigender Ausweg. Die HA-Leserprüfung oben erhält
+ihren vertrauten Root dagegen direkt aus `hass.config.config_dir`, nicht aus
+der Mountansicht einer anderen App.
+
 Fehlt dem Collectorhost bereits eingerichteter SSH-Zugang zu HA, **keinen neuen
 Rootzugang erfinden**. Der reine Dateihelfer `scripts/relay_mtg_shade_input.py`
 kann über zwei bestehende Zugänge die normalisierte Datei weiterreichen. Er
@@ -173,6 +217,20 @@ Speicherstatus, Roh-/Korrektur-GHI, Zell-/Empfangszeiten, Alter, fehlenden Tail 
 Fensterstatus. Es bleibt wie `learning` vom normalen Recorder ausgeschlossen.
 Der private Originalexport archiviert die Entscheidungen einschließlich
 abgelehnter Aufnahmen und die drei vollständigen eingefrorenen Arme.
+
+Der herunterladbare HA-Diagnosebericht entfernt dagegen Quellenentitäten,
+`configuration` und `satellite_path` rekursiv aus seiner Lernansicht. Der
+operative Sensorattributblock und der ausdrücklich private Originalexport
+bleiben unverändert; der Diagnose-Download ist kein Quellenzuordnungsbackup.
+
+`shade_learning.step_sequence` zählt ausgewertete Versuche, nicht nur erfolgreich
+archivierte Ausgaben. Fehlende Exporte durch Serialisierung, Queue-/Diskfehler
+oder abgebrochene Berechnungen bleiben absichtlich als Lücke der Sitzungskette
+erkennbar. Kein Zurückrollen auf die letzte archivierte ID, das eine vollständige
+Episode vortäuschen würde; der strikte Replayer muss solche Lücken ablehnen.
+Die tägliche Vergleichsaufnahme behält unabhängig davon den ersten echten
+Versuch ab 18 Uhr einschließlich Ausfällen; spätere Erfolge ersetzen ihn nicht
+(siehe [Capturepolitik](model-comparison-archive.md#feste-capturepolitik-und-brauchbare-aufbewahrung)).
 
 `scripts/monitor_mtg_shade.py` liest vorhandene hashgeprüfte Forecastoriginale
 und einen expliziten nativen Messintervallexport. Ein fester Plan hat Schema

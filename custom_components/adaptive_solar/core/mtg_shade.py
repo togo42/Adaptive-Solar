@@ -160,8 +160,12 @@ def parse_mtg_handoff(payload: Any, site: SiteConfig, now: datetime) -> MTGSnaps
                        len(missing))
 
 
-def read_mtg_handoff(path: str, site: SiteConfig, now: datetime) -> MTGSnapshot:
-    """Bounded regular-file read; invoke ONLY from a worker, never write/retry."""
+def read_mtg_handoff(path: str, site: SiteConfig, now: datetime, config_dir: str | None = None) -> MTGSnapshot:
+    """Bounded worker-only read; only the explicit HA config root may be an alias.
+
+    Standalone readers without a trusted root keep the strict whole-path check.
+    Never resolve the input suffix: symlinks below the root remain forbidden.
+    """
     def unique(pairs):
         result = {}
         for key, value in pairs:
@@ -171,9 +175,18 @@ def read_mtg_handoff(path: str, site: SiteConfig, now: datetime) -> MTGSnapshot:
         return result
 
     try:
-        if any(part.is_symlink() for part in (Path(path), *Path(path).parents)):
+        source = Path(path)
+        if config_dir is not None:
+            configured = Path(config_dir)
+            relative = source.relative_to(configured)
+            if (not configured.is_absolute() or not source.is_absolute() or ".." in relative.parts
+                    or len(relative.parts) < 2 or relative.parts[0] != "adaptive_solar_inputs"
+                    or relative.suffix != ".json"):
+                raise ValueError("satellite path outside configured input root")
+            source = configured.resolve(strict=True) / relative
+        if any(part.is_symlink() for part in (source, *source.parents)):
             raise ValueError("satellite path contains a symlink")
-        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        descriptor = os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
         with os.fdopen(descriptor, "rb") as stream:
             info = os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_HANDOFF_BYTES:

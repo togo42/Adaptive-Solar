@@ -1643,7 +1643,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         mtg_satellite = MTGSnapshot("disabled")
         if self._mtg_enabled:
             mtg_satellite = await self.hass.async_add_executor_job(
-                read_mtg_handoff, self.hass.config.path(self._mtg_options["satellite_path"]), self.site, datetime.now(UTC))
+                read_mtg_handoff, self.hass.config.path(self._mtg_options["satellite_path"]), self.site, datetime.now(UTC),
+                self.hass.config.config_dir)
         if self._closing:
             raise UpdateFailed("Coordinator is closed")
         now = datetime.now(UTC)
@@ -1852,19 +1853,29 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 _LOGGER.warning("Bias shadow failed: %s", type(err).__name__)
             raw_result = result
             mtg_state = None
+            mtg_evidence = None
             if self._mtg_enabled:
                 mtg_started = perf_counter()
-                mtg_state = self._calculate_mtg(forecasts, now, observations, shading, raw_result,
-                    mtg_input, mtg_satellite, mtg_raw_table, mtg_table, mtg_fallback_since)
+                try:
+                    mtg_state = self._calculate_mtg(forecasts, now, observations, shading, raw_result,
+                        mtg_input, mtg_satellite, mtg_raw_table, mtg_table, mtg_fallback_since)
+                except Exception as err:  # Optional MTG failure cannot suppress valid RAW output.
+                    mtg_evidence = {"schema": 1, "enabled": True,
+                        "inverter_id": self._mtg_options["inverter_id"], "issued_at": now,
+                        "active_phase": "original_raw_error_fallback", "learning_phase": "mtg_step_failed",
+                        "error_type": type(err).__name__, "arms": {}, "raw_result": json_value(raw_result)}
+                    _LOGGER.warning("MTG shade step failed; using original RAW forecast: %s", type(err).__name__)
+                else:
+                    result = mtg_state[0]
+                    mtg_evidence = mtg_state[4]
                 resources["mtg_shade_seconds"] = max(0.0, perf_counter() - mtg_started)
                 resources["forecast_seconds"] += resources["mtg_shade_seconds"]
-                result = mtg_state[0]
                 status[self._mtg_options["inverter_id"]]["mtg_shade"] = json_value({
-                    key: value for key, value in mtg_state[4].items() if key not in ("arms", "raw_result")})
+                    key: value for key, value in mtg_evidence.items() if key not in ("arms", "raw_result")})
                 # Complete separate OUTPUT-window diagnostics are intentionally
                 # in the ordinary unrecorded learning attribute, not RAW state.
                 status[self._mtg_options["inverter_id"]]["mtg_shade"]["windows"] = {
-                    name: arm["windows"] for name, arm in mtg_state[4]["arms"].items()}
+                    name: arm["windows"] for name, arm in mtg_evidence["arms"].items()}
             events = []
             if self.export.enabled:
                 try:
@@ -1881,7 +1892,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                         "weather_receipt_ids": weather_receipt_ids, "weather_errors": weather_errors,
                         "observations": json_value(observations), "input_quality": input_quality,
                         "result": json_value(result), "shade_learning": shade_learning,
-                        **({"mtg_shade": mtg_state[4]} if mtg_state is not None else {}),
+                        **({"mtg_shade": mtg_evidence} if mtg_evidence is not None else {}),
                         "early_bias_shadow": {"status": bias_status, "points": json_value(candidate_points)},
                         "individual_model_physics": individual_model_physics,
                     }, {"history_revision": history_revision, "fit_as_of": export_fit_as_of,
@@ -1925,9 +1936,10 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         if mtg_state is not None:
             self._mtg_raw_shading, self._mtg_shading = mtg_state[1:3]
             self._mtg_fallback_since = mtg_state[3]
-            self.mtg_shade_status = json_value({key: value for key, value in mtg_state[4].items()
-                                               if key not in ("arms", "raw_result")})
             self._schedule_mtg_save()
+        if self._mtg_enabled:
+            self.mtg_shade_status = {key: value for key, value in status[self._mtg_options["inverter_id"]]["mtg_shade"].items()
+                                     if key != "windows"}
         if self.site.irradiance_entity_id:
             diagnostics = result.model_status if result.diagnostic_status is None else result.diagnostic_status
             self.input_quality["irradiance_nowcast"] = diagnostics.get("irradiance", "ignored:no_observation")
