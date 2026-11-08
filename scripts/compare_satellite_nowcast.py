@@ -129,6 +129,9 @@ def satellite_attempts(captures, site, reader):
                     raise ValueError("Satellite original/normalized cell mismatch")
             elif row["intervals"]:
                 raise ValueError("Failed satellite attempt retained a successful curve")
+            # Retain null tail cells as publication-latency evidence. The core
+            # chooses the last complete cell of THIS response only; the check
+            # above also binds latest_complete_end to the original body.
             # A failed response is still a first-class attempt, not an old curve.
             cells = tuple(SatelliteCell(timestamp(cell["start"]), timestamp(cell["end"]),
                                         *(cell[key] for key in ("ghi", "dhi", "direct", "dni")))

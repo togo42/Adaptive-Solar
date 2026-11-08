@@ -79,10 +79,24 @@ Weitere Grenzen:
   Wolken-/Strahlungsproxy verwendet. Die operative Baseline bleibt unverändert;
   ihre eigenen eventuellen Leistungskorrekturen werden nicht erneut abgeleitet.
 - Neuester bis Cutoff bekannter Satellitenversuch nach Anfragezeit, einschließlich
-  verspätet bekannter Fehler. Neueste abgeschlossene Zelle dieses Versuchs;
-  fehlt ihr eine Komponente, kein Rückgriff auf ältere erfolgreiche Zellen.
+  verspätet bekannter Fehler. Daraus die **letzte tatsächlich vollständige
+  native Zelle derselben Antwort** innerhalb der unveränderten Altersgrenze.
+  Noch nicht veröffentlichte Null-Tailzellen vor Receipt sind normale
+  Produktlatenz, kein Grund, diese Antwort vollständig zu neutralisieren.
+  `latest_interval_end`, `latest_complete_end`, `missing_cells` und
+  `missing_tail_cells` erhalten diesen Unterschied transparent; das Alter
+  bleibt auf das Ende der ausgewählten vollständigen Zelle bezogen.
+- Der vorhandene Parsercheck bindet auch das deklarierte `latest_complete_end`
+  an den Originalbody. Eine nur unvollständige neue Antwort oder ein neuer
+  Fehlversuch rettet niemals eine ältere erfolgreiche **Antwort**.
   Empfang nach Cutoff ist erst später verfügbar. Gleichzeitige Widersprüche
   werden abgewiesen. Es gibt keine nominell zurückdatierte Produktlatenz.
+- Sind GHI, DHI und direct-horizontal vorhanden, muss
+  `abs(DHI + direct - GHI) <= max(2 W/m², 0.02 * GHI)` gelten. DNI ist dabei
+  ausdrücklich nicht direct-horizontal. Widersprüchliche oder anderweitig
+  ungültige Zellen werden vor Auswahl abgewiesen, auch bei fehlendem DNI;
+  sie gelten nicht als harmloser Null-Tail und erlauben keine Rettung durch
+  eine ältere gültige Zelle. Das prüft Eingabekonsistenz, keine Quellenqualität.
 
 Diese Konstanten sind eine konservative **Versuchshypothese**, keine geschätzte
 optimale Politik. Haurwitz ist eine geometrische Referenz, kein kalibriertes
@@ -197,13 +211,24 @@ positive begrenzte Zusätze, Abklingen/Integration, alte/unvollständige Zellen,
 späte Fehler, fehlende GHI-Provenienz, PV-Unabhängigkeit, Originalerhalt,
 fehlende neuere Forecasts, beide DST-Wechsel, fehlende Messrandanteile sowie
 Gewinn-/Verlust-/Neutralberichte und den CLI-Pfad ohne brauchbare Baseline.
+Der Tail-Nachtrag trennt zusätzlich letzte vollständige Zelle derselben Antwort
+von unerlaubter Altantwortrettung, prüft Metadatenbindung, Null-Tail-Alterung und
+horizontale Partitionswidersprüche einschließlich teilweise fehlender Komponenten.
 
-Ausgeführt: **31 neue Verhaltenstests**, mit den bestehenden Engine-, Evaluations-
-und Vergleichsarchivtests insgesamt **150 erfolgreich**, sowie Ruff auf den drei
+Ausgeführt nach Tail-Nachtrag: **43 Verhaltenstests**, mit den bestehenden Engine-, Evaluations-
+und Vergleichsarchivtests insgesamt **162 erfolgreich**, sowie Ruff auf den drei
 neuen Pythondateien. Ein zusätzlicher echter CLI-Probelauf gegen den vorhandenen
 Studienparser und alle 73 Satellitenversuche, aber mit ausdrücklich leerem
 Forecast-/Ist-Eingang, endete erfolgreich mit vier geplanten Aufgaben und null
 Paaren. Das prüft den ausführbaren Abgrenzungspfad, keinen Prognosegewinn.
+Beim zusätzlichen rein lesenden Tail-/Partitionscheck desselben Originalexports
+sind **73/73** Antworten an ihrer jeweiligen realen Receipt nutzbar, jeweils
+mit Null-Tail: 66 Antworten mit einer, sieben mit zwei fehlenden Tailzellen.
+Die letzte vollständige Zelle bleibt innerhalb der unveränderten Altersgrenze;
+alle geprüften horizontalen Partitionen bestehen das Konsistenzgate.
+Das korrigiert eine zu strenge Verfügbarkeitssperre, nicht Prognoseparameter und
+nicht den fehlenden historischen Baseline-/Gütenachweis. Originalbytes blieben
+unverändert.
 
 - [Originalarchive und Replay](archivbetrieb.md)
 - [Vergleichsarchiv: operative Ausgabe versus Baseline](../technik/model-comparison-archive.md)

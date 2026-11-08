@@ -46,7 +46,8 @@ def original(power=1000, *, end=None, issue=T, ghi=400, local=True):
 
 def attempt(ghi=600, *, end=None, requested=None, received=None, error=None):
     end = end or T - timedelta(minutes=20)
-    cell = m.SatelliteCell(end - timedelta(minutes=10), end, ghi, 100, 500, 600)
+    dhi = min(ghi, 100)
+    cell = m.SatelliteCell(end - timedelta(minutes=10), end, ghi, dhi, ghi - dhi, 600)
     return m.SatelliteAttempt(requested or T - timedelta(minutes=1), received or T,
                               () if error else (cell,), error)
 
@@ -134,12 +135,58 @@ def test_new_late_failure_blocks_old_success_only_when_known(site, geometry):
     assert base == shadow
 
 
-def test_latest_incomplete_cell_never_falls_back_to_older_complete():
+def test_null_tail_uses_last_complete_cell_of_same_latest_response():
     good = attempt()
     missing = replace(good.cells[0], start=T - timedelta(minutes=20), end=T - timedelta(minutes=10), dhi=None)
     cell, info = m.select_satellite([replace(good, cells=(*good.cells, missing))], T)
+    assert cell == good.cells[0]
+    assert info["status"] == "usable"
+    assert info["latest_complete_end"] == good.cells[0].end.isoformat()
+    assert info["latest_interval_end"] == missing.end.isoformat()
+    assert info["missing_tail_cells"] == info["missing_cells"] == 1
+    assert info["age_seconds"] == 1200  # Null tail does not refresh the age.
+
+
+def test_latest_all_null_response_does_not_rescue_older_response():
+    old = attempt(requested=T - timedelta(minutes=3), received=T - timedelta(minutes=2))
+    latest = replace(attempt(), cells=(replace(attempt().cells[0], ghi=None, dhi=None, direct=None, dni=None),))
+    cell, info = m.select_satellite([old, latest], T)
     assert cell is None
-    assert info["status"] == "latest_cell_incomplete"
+    assert info["status"] == "no_complete_native_cells"
+    assert info["latest_complete_end"] is None
+    assert info["missing_tail_cells"] == 1
+
+
+def test_newest_response_owns_the_complete_cell_not_older_success():
+    old = attempt(ghi=1000, requested=T - timedelta(minutes=3), received=T - timedelta(minutes=2))
+    latest = attempt(ghi=400)
+    tail = replace(latest.cells[0], start=latest.cells[0].end, end=latest.cells[0].end + timedelta(minutes=10), dni=None)
+    latest = replace(latest, cells=(*latest.cells, tail))
+    selected, _ = m.select_satellite([old, latest], T)
+    assert selected == latest.cells[0]
+    assert selected.ghi == 400
+
+
+def test_missing_tail_does_not_extend_maximum_complete_cell_age():
+    latest = attempt(end=T - timedelta(minutes=70))
+    tail = replace(latest.cells[0], start=T - timedelta(minutes=20), end=T - timedelta(minutes=10), dni=None)
+    selected, info = m.select_satellite([replace(latest, cells=(*latest.cells, tail))], T)
+    assert selected is None
+    assert info["status"] == "satellite_stale"
+    assert info["age_seconds"] == 4200
+    assert info["missing_tail_cells"] == 1
+
+
+@pytest.mark.parametrize("ghi,dhi,direct", [(600, 100, 498), (600, 100, 512), (10, 5, 7)])
+def test_horizontal_partition_accepts_only_rounding_tolerance(ghi, dhi, direct):
+    assert replace(attempt().cells[0], ghi=ghi, dhi=dhi, direct=direct).ghi == ghi
+
+
+@pytest.mark.parametrize("ghi,dhi,direct,dni", [(600, 100, 513, 600), (600, 100, 513, None), (10, 5, 8, 600)])
+def test_invalid_newest_cell_is_not_treated_as_missing_tail(ghi, dhi, direct, dni):
+    with pytest.raises(ValueError, match="horizontal irradiance partition"):
+        replace(attempt().cells[0], start=T - timedelta(minutes=10), end=T,
+                ghi=ghi, dhi=dhi, direct=direct, dni=dni)
 
 
 def test_satellite_age_uses_cell_end_not_fresh_receipt():
@@ -337,9 +384,44 @@ def test_existing_collector_adapter_checks_receipts_hashes_and_normalized_cells(
     with pytest.raises(ValueError, match="normalized"):
         cli.satellite_attempts([corrupted], site, reader)
     corrupted = deepcopy(capture)
+    corrupted["satellite"][0]["latest_complete_end"] = T.isoformat()
+    with pytest.raises(ValueError, match="normalized"):
+        cli.satellite_attempts([corrupted], site, reader)
+    corrupted = deepcopy(capture)
     corrupted["satellite"][0]["received_at"] = (T - timedelta(hours=1)).isoformat()
     with pytest.raises(ValueError, match="timing"):
         cli.satellite_attempts([corrupted], site, reader)
+
+
+def test_existing_collector_null_tail_is_retained_and_usable_in_shadow(site, geometry):
+    capture, reader = satellite_capture_fixture(site)
+    row = capture["satellite"][0]
+    missing = {**row["intervals"][0], "start": (T - timedelta(minutes=20)).isoformat(),
+               "end": (T - timedelta(minutes=10)).isoformat(), "ghi": None, "dhi": None, "direct": None, "dni": None}
+    row["intervals"].append(missing)
+    normalized = {key: deepcopy(row[key]) for key in ("intervals", "latest_complete_end", "lag_seconds", "error")}
+    reader.normalize_satellite = lambda *_: deepcopy(normalized)
+    attempts = cli.satellite_attempts([capture], site, reader)
+    baseline, shadow, info = m.shadow_forecast(site, original(), T, T, (Observation(T, "i", ghi_w_m2=400),), attempts)
+    assert info["status"] == "applied"
+    assert info["missing_tail_cells"] == 1
+    assert info["latest_complete_end"] == row["latest_complete_end"]
+    assert shadow.points[0].power_w > baseline.points[0].power_w
+
+
+@pytest.mark.parametrize("dni", [None, 600])
+def test_adapter_rejects_invalid_latest_partition_instead_of_rescuing_previous_cell(site, dni):
+    capture, reader = satellite_capture_fixture(site)
+    row = capture["satellite"][0]
+    bad = {**row["intervals"][0], "start": (T - timedelta(minutes=20)).isoformat(),
+           "end": (T - timedelta(minutes=10)).isoformat(), "direct": 513, "dni": dni}
+    row["intervals"].append(bad)
+    if dni is not None:
+        row.update(latest_complete_end=bad["end"], lag_seconds=600)
+    normalized = {key: deepcopy(row[key]) for key in ("intervals", "latest_complete_end", "lag_seconds", "error")}
+    reader.normalize_satellite = lambda *_: deepcopy(normalized)
+    with pytest.raises(ValueError, match="horizontal irradiance partition"):
+        cli.satellite_attempts([capture], site, reader)
 
 
 def test_existing_collector_adapter_does_not_backdate_failure_completion(site):

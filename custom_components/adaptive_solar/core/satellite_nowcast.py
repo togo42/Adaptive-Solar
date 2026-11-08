@@ -25,7 +25,7 @@ SHORT_LEADS = (("0_60min", 0, 60), ("60_120min", 60, 120), ("120_180min", 120, 1
 
 @dataclass(frozen=True)
 class SatelliteCell:
-    """One backward, completed native ten-minute mean (all units W/m²)."""
+    """One backward native ten-minute slot (W/m²), retaining unpublished nulls."""
 
     start: datetime
     end: datetime
@@ -42,6 +42,11 @@ class SatelliteCell:
         for key in ("ghi", "dhi", "direct", "dni"):
             if getattr(self, key) is not None:
                 object.__setattr__(self, key, finite_number(getattr(self, key), key, 0, 2500))
+        if all(value is not None for value in (self.ghi, self.dhi, self.direct)):
+            if abs(self.direct + self.dhi - self.ghi) > max(2.0, .02 * self.ghi):
+                # Invalid evidence is not a missing publication tail. Reject it
+                # before selection instead of rescuing another/older cell.
+                raise ValueError("Inconsistent horizontal irradiance partition")
 
 
 @dataclass(frozen=True)
@@ -72,7 +77,7 @@ class SatelliteAttempt:
 
 
 def select_satellite(attempts, cutoff):
-    """Newest known request wins, including late failures and incomplete cells."""
+    """Last complete cell of newest known attempt; null tails are normal latency."""
     cutoff = utc_time(cutoff)
     known = [row for row in attempts if row.available_at <= cutoff]
     if not known:
@@ -89,11 +94,20 @@ def select_satellite(attempts, cutoff):
     cells = [cell for cell in attempt.cells if cell.end <= cutoff]
     if not cells:
         return None, {**diagnostic, "status": "no_completed_cell"}
-    cell = max(cells, key=lambda row: row.end)
+    complete = [cell for cell in cells if all(getattr(cell, key) is not None
+                                             for key in ("ghi", "dhi", "direct", "dni"))]
+    latest_complete = max((cell.end for cell in complete), default=None)
+    missing = [cell for cell in cells if any(getattr(cell, key) is None
+                                            for key in ("ghi", "dhi", "direct", "dni"))]
+    diagnostic.update(latest_interval_end=max(cell.end for cell in cells).isoformat(),
+                      latest_complete_end=latest_complete.isoformat() if latest_complete else None,
+                      missing_cells=len(missing),
+                      missing_tail_cells=sum(latest_complete is None or cell.end > latest_complete for cell in missing))
+    if not complete:
+        return None, {**diagnostic, "status": "no_complete_native_cells"}
+    cell = max(complete, key=lambda row: row.end)
     diagnostic.update(cell_start=cell.start.isoformat(), cell_end=cell.end.isoformat(),
                       age_seconds=(cutoff - cell.end).total_seconds())
-    if any(getattr(cell, key) is None for key in ("ghi", "dhi", "direct", "dni")):
-        return None, {**diagnostic, "status": "latest_cell_incomplete"}
     if (cutoff - cell.end).total_seconds() > MAX_AGE_SECONDS:
         return None, {**diagnostic, "status": "satellite_stale"}
     return cell, {**diagnostic, "status": "usable"}
