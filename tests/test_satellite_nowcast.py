@@ -2,6 +2,7 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+import ast
 import base64
 import gzip
 import hashlib
@@ -541,7 +542,7 @@ def test_satellite_cli_binds_original_bytes_and_rejects_input_drift(tmp_path, si
 
     reader.read_capture = lambda path: json.loads(gzip.decompress(path.read_bytes()))
     reader.normalize_satellite = normalization
-    monkeypatch.setattr(cli, "study_reader", lambda _: reader)
+    monkeypatch.setattr(cli, "study_reader", lambda _, **kwargs: reader)
     save()
     output = tmp_path / "first-report.json"
     args = [str(plan_path), "--site-json", str(site_path), "--forecast-originals", str(originals),
@@ -782,6 +783,187 @@ def run_cli_probe(case, runtime, code, *extra):
                           capture_output=True, text=True, timeout=30)
 
 
+def test_reader_attribute_inventory_matches_mode_specific_required_callbacks():
+    tree = ast.parse(Path(cli.__file__).read_text())
+
+    def usage(nodes):
+        attributes, callbacks = set(), set()
+        for node in nodes:
+            for child in ast.walk(node):
+                if isinstance(child, ast.Attribute) and isinstance(child.value, ast.Name) and child.value.id == "reader":
+                    attributes.add(child.attr)
+                if (isinstance(child, ast.Call) and isinstance(child.func, ast.Attribute)
+                        and isinstance(child.func.value, ast.Name) and child.func.value.id == "reader"):
+                    callbacks.add(child.func.attr)
+        return attributes, callbacks
+
+    loader = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "load_satellite")
+    branch = next(node for node in loader.body if isinstance(node, ast.If))
+    assert ast.unparse(branch.test) == "args.satellite_live_root"
+    all_attributes, all_callbacks = usage([tree])
+    assert all_callbacks == {"digest", "validate_config", "normalize_satellite", "read_capture"}
+    assert all_attributes - all_callbacks == {"SCHEMA", "FIELDS", "ENDPOINT"}
+    common = usage([node for node in tree.body if node is not loader])[1]
+    assert common == {"digest", "validate_config", "normalize_satellite"}
+    assert usage(branch.body)[1] == {"read_capture"}
+    assert usage(branch.orelse)[1] == {"digest"}
+    assert set(cli.STUDY_CALLBACKS) == {"live", "export"}
+    for mode, nodes in (("live", branch.body), ("export", branch.orelse)):
+        assert set(cli.STUDY_CALLBACKS[mode]) == common | usage(nodes)[1]
+
+
+def live_cli_case(tmp_path):
+    """Actual gzip/JSON reader, original capture and three qualified real pairs."""
+    case, runtime = isolated_cli_case(tmp_path)
+    capture = json.loads(case.satellite.read_bytes())["full_original_satellite_due_captures"][0]["original_capture"]
+    live = tmp_path / "live"
+    path = live / "captures/2026-06-21/capture.json.gz"
+    path.parent.mkdir(parents=True)
+    with gzip.open(path, "wt", encoding="utf-8") as stream:
+        json.dump(capture, stream)
+    with (case.study / "scripts/collect_irradiance_live.py").open("a") as stream:
+        stream.write("\nimport gzip\ndef read_capture(path):\n"
+                     "    with gzip.open(path, 'rt', encoding='utf-8') as stream:\n"
+                     "        return json.load(stream)\n")
+    index = case.args.index("--satellite-export")
+    case.args[index:index + 2] = ["--satellite-live-root", str(live)]
+    return case, runtime
+
+
+def relocate_study_callback(case, name, owner, *, failure=None):
+    """Normal source definitions/reexports only, not runtime gate/module patching."""
+    scripts = case.study / "scripts"
+    original = scripts / ("irradiance_common.py" if name in {"digest", "validate_config"} else "collect_irradiance_live.py")
+    source = original.read_text()
+    definition = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == name)
+    function = ast.get_source_segment(source, definition)
+    marker = case.output.with_name("callback-executed")
+    lines = function.splitlines()
+    lines.insert(1, f"    Path({str(marker)!r}).touch()")
+    with (scripts / owner).open("a") as stream:
+        stream.write("\nimport gzip, hashlib, json\nfrom pathlib import Path\n" + "\n".join(lines) + "\n")
+        if failure == "identity":
+            stream.write(f"retained = {name}\ndef {name}(*a, **k):\n    raise ValueError('replacement')\n")
+    with (scripts / "collect_irradiance_live.py").open("a") as stream:
+        exported = "retained" if failure == "identity" else name
+        stream.write(f"\nfrom scripts.{Path(owner).stem} import {exported} as {name}\n")
+    return marker
+
+
+@pytest.mark.parametrize("name", ["digest", "validate_config", "normalize_satellite", "read_capture"])
+@pytest.mark.parametrize("owner", cli.STUDY_FILES)
+def test_all_live_reader_callbacks_accept_each_bound_study_owner(tmp_path, name, owner):
+    case, runtime = live_cli_case(tmp_path)
+    marker = relocate_study_callback(case, name, owner)
+    code = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from scripts import compare_satellite_nowcast as cli
+raise SystemExit(cli.main(json.loads(sys.argv[2])))
+"""
+    run = run_cli_probe(case, runtime, code)
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert marker.exists()
+    report = json.loads(case.output.read_bytes())
+    assert sum(bool(t["metrics"]["baseline"]["count"]) for t in report["tasks"]) == 3
+    assert report["input_sha256"]["actual_captures"] == hashlib.sha256(case.raw_a).hexdigest()
+
+
+@pytest.mark.parametrize("mode,name", [(mode, name) for mode, names in cli.STUDY_CALLBACKS.items() for name in names])
+@pytest.mark.parametrize("failure", ["foreign", "missing", "identity"])
+def test_required_reader_callbacks_reject_unbound_or_missing_before_invocation(tmp_path, mode, name, failure):
+    case, runtime = live_cli_case(tmp_path) if mode == "live" else isolated_cli_case(tmp_path)
+    marker = case.output.with_name("callback-executed")
+    if failure == "missing":
+        with (case.study / "scripts/collect_irradiance_live.py").open("a") as stream:
+            stream.write(f"\ndel {name}\n")
+    else:
+        relocate_study_callback(case, name, "unbound_reader.py" if failure == "foreign" else "collect_irradiance_sources.py",
+                                failure=failure)
+    code = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from scripts import compare_satellite_nowcast as cli
+raise SystemExit(cli.main(json.loads(sys.argv[2])))
+"""
+    run = run_cli_probe(case, runtime, code)
+    assert run.returncode == 2 and "requires a fresh CLI process" in run.stderr, run.stdout + run.stderr
+    assert not marker.exists() and not case.output.exists()
+
+
+def test_live_reader_owner_is_rechecked_before_publication(tmp_path):
+    case, runtime = live_cli_case(tmp_path)
+    scripts = case.study / "scripts"
+    (scripts / "unbound_reader.py").write_text("def read_capture(*a):\n    raise ValueError('foreign')\n")
+    with (scripts / "collect_irradiance_live.py").open("a") as stream:
+        stream.write("\ndef read_capture(path):\n"
+                     "    global read_capture\n"
+                     "    with gzip.open(path, 'rt', encoding='utf-8') as stream:\n"
+                     "        capture = json.load(stream)\n"
+                     "    from scripts.unbound_reader import read_capture\n"
+                     "    return capture\n")
+    code = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from scripts import compare_satellite_nowcast as cli
+real = cli.compare
+def scored(*args):
+    report = real(*args)
+    assert sum(bool(t['metrics']['baseline']['count']) for t in report['tasks']) == 3
+    return report
+cli.compare = scored
+raise SystemExit(cli.main(json.loads(sys.argv[2])))
+"""
+    run = run_cli_probe(case, runtime, code)
+    assert run.returncode == 2 and "requires a fresh CLI process" in run.stderr, run.stdout + run.stderr
+    assert not case.output.exists()
+
+
+@pytest.mark.parametrize("owner", ["bound", "foreign"])
+def test_live_reader_real_source_drift_and_fresh_B_contrast(tmp_path, owner):
+    case, runtime = live_cli_case(tmp_path)
+    filename = "collect_irradiance_sources.py" if owner == "bound" else "unbound_reader.py"
+    marker = relocate_study_callback(case, "read_capture", filename)
+    helper = case.study / "scripts" / filename
+    record_path = tmp_path / "reader-drift.json"
+    code = """
+import hashlib, json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from scripts import compare_satellite_nowcast as cli
+assert not cli.PREIMPORTED_IMPLEMENTATIONS
+argv = json.loads(sys.argv[2]); helper = Path(sys.argv[3])
+first_exit = cli.main(argv)
+first = json.loads(Path(argv[-1]).read_bytes()) if Path(argv[-1]).exists() else None
+a = hashlib.sha256(helper.read_bytes()).hexdigest()
+helper.write_text(helper.read_text() + '\\ndef read_capture(*a, **k):\\n    raise ValueError("real source B")\\n')
+b = hashlib.sha256(helper.read_bytes()).hexdigest()
+argv[-1] = str(Path(argv[-1]).with_name('second-after-drift.json'))
+second_exit = cli.main(argv)
+second = json.loads(Path(argv[-1]).read_bytes()) if Path(argv[-1]).exists() else None
+Path(sys.argv[4]).write_text(json.dumps({'first_exit': first_exit, 'second_exit': second_exit,
+    'A_sha256': a, 'B_sha256': b, 'first': first, 'second': second}))
+"""
+    run = run_cli_probe(case, runtime, code, str(helper), str(record_path))
+    assert run.returncode == 0, run.stdout + run.stderr
+    record = json.loads(record_path.read_bytes())
+    assert record["A_sha256"] != record["B_sha256"]
+    assert record["first_exit"] == (0 if owner == "bound" else 2)
+    assert record["second_exit"] == 2 and record["second"] is None
+    assert marker.exists() is (owner == "bound")
+    if owner == "bound":
+        assert sum(bool(t["metrics"]["baseline"]["count"]) for t in record["first"]["tasks"]) == 3
+        assert record["first"]["study_parser_sha256"][filename] == record["A_sha256"]
+    else:
+        assert record["first"] is None and "requires a fresh CLI process" in run.stderr
+    fresh_args = [*case.args[:-1], str(case.output.with_name("fresh-B-report.json"))]
+    fresh = subprocess.run([sys.executable, "-I", "-B", str(runtime / "scripts/compare_satellite_nowcast.py"), *fresh_args],
+                           capture_output=True, text=True, timeout=30)
+    assert fresh.returncode == 2, fresh.stdout + fresh.stderr
+    assert not Path(fresh_args[-1]).exists()
+    assert ("failed (ValueError)" if owner == "bound" else "requires a fresh CLI process") in fresh.stderr
+
+
 @pytest.mark.parametrize("module_name", LOCAL_PREIMPORT_MODULES)
 @pytest.mark.parametrize("drift", [False, True])
 def test_all_local_preimports_require_fresh_cli_even_without_disk_drift(tmp_path, module_name, drift):
@@ -901,8 +1083,9 @@ raise SystemExit(cli.main(argv))
 
 
 @pytest.mark.parametrize("mode", ["script", "twice"])
-def test_genuine_fresh_cli_and_two_trusted_main_calls_keep_three_real_pairs(tmp_path, mode):
-    case, runtime = isolated_cli_case(tmp_path)
+@pytest.mark.parametrize("input_mode", ["export", "live"])
+def test_genuine_fresh_cli_and_two_trusted_main_calls_keep_three_real_pairs(tmp_path, mode, input_mode):
+    case, runtime = live_cli_case(tmp_path) if input_mode == "live" else isolated_cli_case(tmp_path)
     if mode == "script":
         run = subprocess.run([sys.executable, "-I", "-B", str(runtime / "scripts/compare_satellite_nowcast.py"), *case.args],
                              capture_output=True, text=True, timeout=30)

@@ -209,6 +209,24 @@ Helperursprünge. Quelländerungen während Import oder Berechnung
 verhindern die Veröffentlichung, statt neue Dateibytes als ausgeführten alten
 Code zu bescheinigen. Plan-/Sitehashes bleiben kanonische Hashes der geparsten
 Werte, Forecasteventhashes binden die validierten eingelesenen Envelopes.
+
+Die direkt aufgerufenen Readercallbacks sind nach Eingangsmodus gebunden:
+
+| Eingang | Erforderliche Callbacks |
+| --- | --- |
+| `--satellite-export` | `digest`, `validate_config`, `normalize_satellite` |
+| `--satellite-live-root` | dieselben drei sowie `read_capture` für gzip-/JSON-Originale |
+
+Vor ihrem ersten Aufruf und erneut vor Veröffentlichung müssen diese Funktionen
+einem der drei gepinnten Studienmodule gehören und mit dessen Funktionsattribut
+identisch sein. Ein normaler Reexport aus einem ungepinnten Helper genügt nicht.
+Export benötigt kein `read_capture` und bleibt auch ohne dieses Attribut nutzbar.
+`SCHEMA`, `FIELDS` und `ENDPOINT` sind davon getrennte Konstanten, keine
+Readercallbacks. Eine AST-Regression inventarisiert alle direkten
+`reader`-Attributzugriffe und gleicht die Callbackmengen der beiden Zweige mit
+den erforderlichen Mengen ab; `FIELDS.values()` ist ein Zugriff auf die
+Konstante, kein zusätzlicher Readercallback.
+
 Der Befehl startet keine Sammlung und verdrahtet
 keinen Kandidaten mit der Integration.
 
@@ -423,10 +441,46 @@ nachweisen. Messbudget, Werte, Quellenzeiten und Forecast-/Auswahlpolitik sind
 unverändert. Das ist eine fokussierte Implementierungsprüfung, keine neue
 statistische Annahme, produktive Freigabe oder externe Serienabnahme.
 
-Lokale IF-002-Nachprüfung: **334 Tests bestanden, null Skips** — davon
+Historische lokale IF-002-Nachprüfung, vor der IF-003-Korrektur:
+**334 Tests bestanden, null Skips** — davon
 **141** Satelliten-/CLI-Tests und **193** Recorder-/Engine-/Evaluations-/Archiv-/
 Monitorkompatibilitätstests. Die unveränderten drei ursprünglichen
 Vorimport-Gegenproben und ihr stabiler Kontrollfall bestehen separat in frischen
 Belegkopien (**4 bestanden, null Skips**). Ruff und Diffprüfung bestanden.
-Die gezielte unabhängige Familienprüfung durch Parent/E und die spätere
-Gesamtserie bleiben eigene, noch ausstehende Nachweise.
+Der anschließende unabhängige Nachreview schloss IF-001 und den ursprünglichen
+IF-002-Befund; er fand jedoch das ausgelassene Live-Callback IF-003.
+Die spätere Gesamtserie bleibt ein eigener ausstehender Nachweis.
+
+## 9. Nachtrag IF-003: Live-Reader in die Callbackbindung aufnehmen
+
+Der bereits vorhandene Live-Zweig ruft `reader.read_capture` auf. Diese Funktion
+fehlte im IF-002-Eigentümergate: Ein normaler Fremdreexport konnte deshalb
+Reader A ausführen, obwohl dessen ungepinnte Helperdatei inzwischen B enthielt.
+Zwei Aufrufe derselben CLI konnten so andere Implementierungen verwenden als
+ein frischer B-Prozess. Die mode-spezifischen Callbackmengen schließen genau
+diese Lücke vor Nutzung und vor Veröffentlichung, ohne Export einen dort
+unbenutzten Callback vorzuschreiben. Es gibt keine Änderung an Datenbudget,
+Messwerten, Quellzeiten, Auswahlpolitik oder Prognoseparametern.
+
+Die Regressionen prüfen alle vier direkten Callbacks mit jedem der drei
+erlaubten Studienowner sowie fehlende Funktionen, Fremdreexporte und ungleiche
+Ownerattribute für beide Eingangsmodi. Zusätzlich wird eine erst beim Lesen
+entstandene Fremdbindung vor Veröffentlichung abgewiesen. Echte frische Live-
+und Exportprozesse sowie je zwei stabile `main()`-Aufrufe liefern weiterhin
+**drei tatsächlich gepaarte Kurzlead-Kurven**; Export funktioniert dabei ohne
+`read_capture`. Ein echter A→B-Quelldrift mit separatem frischen B-Prozess
+ergänzt diese Kontrollen. Die bisherigen Actual-Snapshot-/Importguards bleiben
+Teil derselben Suite.
+
+Die unveränderte ursprüngliche E-Probe wird in getrennten frischen Belegkopien
+vor/nach der Korrektur ausgeführt; ihre negativen Originale bleiben erhalten.
+Dies ist eine lokale fokussierte Korrekturprüfung. E's anschließender Nachcheck
+des konkreten Fixes und die spätere Gesamtserie sind eigene Nachweise, kein
+hier behaupteter erneuter unabhängiger Vollreview oder CLEAR.
+
+Lokale IF-003-Nachprüfung: **180 Satelliten-/CLI-Tests** und **193 bestehende
+Recorder-/Engine-/Evaluations-/Archiv-/Monitortests** bestanden, jeweils null
+Skips. Separat bestehen die zwei unveränderten E-Live-Proben sowie die vier
+unveränderten ursprünglichen IF-002-Importproben in neuen Belegkopien. Ruff und
+scoped Diffprüfung bestanden. Diese Resultate schließen den fokussierten
+unabhängigen E-Nachcheck nicht vorweg.

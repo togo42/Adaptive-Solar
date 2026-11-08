@@ -179,21 +179,27 @@ def forecast_events(originals, source):
     return [hydrate_forecast(event, events) for event in events if event["kind"] == "forecast_issued"]
 
 
-def validate_study_implementations(checkout):
+STUDY_CALLBACKS = {
+    "export": ("digest", "validate_config", "normalize_satellite"),
+    "live": ("digest", "validate_config", "normalize_satellite", "read_capture"),
+}
+
+
+def validate_study_implementations(checkout, *, input_mode="export"):
     expected = {"scripts." + name.removesuffix(".py"): checkout / "scripts" / name for name in STUDY_FILES}
     validate_origins(expected)
     if any(sys.modules.get(name) is not module for name, module in _STUDY_IMPORT_MODULES.get(checkout, {}).items()):
         raise FreshCLIRequired("A bound study module instance was replaced")
     module = sys.modules.get("scripts.collect_irradiance_live")
-    for name in ("digest", "validate_config", "normalize_satellite"):
+    for name in STUDY_CALLBACKS[input_mode]:
         function = getattr(module, name, None)
         owner = sys.modules.get(getattr(function, "__module__", None))
-        if (getattr(function, "__module__", None) not in expected or not isinstance(owner, ModuleType)
+        if (not callable(function) or getattr(function, "__module__", None) not in expected or not isinstance(owner, ModuleType)
                 or vars(owner).get(getattr(function, "__name__", None)) is not function):
             raise FreshCLIRequired("Study dependency belongs to another implementation")
 
 
-def study_reader(checkout):
+def study_reader(checkout, *, input_mode="export"):
     """Import the EXISTING read-only parser, never copy/start another collector."""
     checkout = checkout.resolve()
     pins = study_code_pins(checkout)
@@ -210,7 +216,7 @@ def study_reader(checkout):
     module = importlib.import_module("scripts.collect_irradiance_live")
     if Path(module.__file__).resolve() != checkout / "scripts/collect_irradiance_live.py":
         raise ValueError("Unexpected study collector import location")
-    validate_study_implementations(checkout)
+    validate_study_implementations(checkout, input_mode=input_mode)
     if study_code_pins(checkout) != pins:
         raise ValueError("Study code changed during import")
     _STUDY_IMPORT_PINS[checkout] = pins
@@ -274,7 +280,7 @@ def satellite_attempts(captures, site, reader):
 
 
 def load_satellite(args, site):
-    reader = study_reader(args.study_checkout)
+    reader = study_reader(args.study_checkout, input_mode="live" if args.satellite_live_root else "export")
     if args.satellite_live_root:
         if not args.satellite_live_root.is_dir():
             raise ValueError("Require existing satellite live root")
@@ -461,7 +467,7 @@ def main(argv=None):
             raise ValueError("Comparison or study code changed during comparison")
         validate_implementations()
         if args.study_checkout.resolve() in _STUDY_IMPORT_MODULES:
-            validate_study_implementations(args.study_checkout.resolve())
+            validate_study_implementations(args.study_checkout.resolve(), input_mode="live" if args.satellite_live_root else "export")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         # Exclusive creation also closes the existing-output race; never replace.
         with args.output.open("x", encoding="utf-8") as stream:
