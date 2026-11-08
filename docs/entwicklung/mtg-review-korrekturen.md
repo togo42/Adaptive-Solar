@@ -103,6 +103,24 @@ Bestätigte Toolingfehler und ihre Geschwisterfälle:
 - Der Satelliten-Livebericht band nur Dateinamen statt Capturebytes. Jetzt werden
   relative Pfade, Bytezahlen und neu berechnete SHA256 der vollständigen Dateien
   vor dem Lesen und vor Veröffentlichung geprüft. Auch Exportdrift wird abgewiesen.
+- Der anschließende unabhängige Nachreview fand den Geschwisterfall **IF-001**:
+  Istwerte aus Revision A konnten mit dem später neu gelesenen Dateihash B
+  bescheinigt werden. Parsing und Hash verwenden jetzt denselben begrenzten
+  Rohsnapshot; Append oder Austausch bis zur Veröffentlichung bricht den Lauf
+  ab. Die verwendeten lokalen Code-/Studienparserpins werden vor Nutzung gebunden
+  und erneut geprüft. Negative Originalbelege bleiben erhalten; bei stabilen
+  Eingaben bleiben Aufgaben und Scores unverändert.
+- Der weitere Nachreview fand **IF-002** an der früheren Importgrenze: Schon
+  geladener Code A konnte vor dem ersten CLI-Import durch Datei B überholt sein.
+  `main()` verweigert nun ungebundene Vorimporte, Aliase und fremde Ursprünge
+  mit einer ausdrücklichen Fresh-CLI-Anforderung, statt aktuelle Diskbytes als
+  alten Speicherstand zu bescheinigen. Frische Standalone-Aufrufe und stabile
+  Wiederverwendung einer zuerst gebundenen CLI bleiben nutzbar; reine Reader und
+  der Monitor bleiben auch im üblichen importierten Analysekontext verwendbar.
+- **IF-003** ergänzte die direkte Callbackinventur: Auch `read_capture` wird im
+  Live-Modus vor Nutzung und Veröffentlichung an einen gepinnten Studienowner
+  gebunden. Export verlangt diesen dort unbenutzten Callback nicht. Eine
+  AST-Regression gleicht sämtliche direkten Readeraufrufe und Konstanten ab.
 - Das explizite Rust-Projektionsgate prüfte nur einen historischen Fabrikstand.
   Es läuft jetzt zusätzlich gegen das aktuelle Fabrik-/Verbraucherpaar; die
   Runtime-Allowlist und die tatsächlich differenziell geprüften Paare müssen
@@ -139,3 +157,9 @@ benötigen die ausdrücklich gebaute Bibliothek; übersprungene Fälle sind kein
 nativer Nachweis. Weitere Einzelheiten:
 [Shadowwerkzeuge](../archiv/satelliten-nowcast-shadow.md),
 [Qualitätsbackend](../archiv/native-qualitaetsbackend.md).
+
+Eine zusätzliche Taktregression reproduziert Antwortlatenz im kontinuierlichen
+Collector: Die Satellitendeadline wird am tatsächlichen Versuchsbeginn
+verankert. Das erhält die nominale 600-Sekunden-Fälligkeit bei 300-Sekunden-
+HA-Polls, auch nach Fehlversuchen; keine zusätzliche parallele Abfrage und keine
+Änderung der ursprünglichen Zell-/Empfangszeiten.
