@@ -1,6 +1,6 @@
 # MTG-Review: Korrekturen und überprüfbare Gegenbeweise
 
-Stand: 08.11.2026, lokaler Build 0.2.25. Die erste Grok-4.7/high-Reviewserie auf
+Stand: 09.11.2026, lokaler Build 0.2.25. Die erste Grok-4.7/high-Reviewserie auf
 `c30e60f4380273d1e514b480d9824e3934a1865d` ist **blocked_series**: sechs native
 Kontextaudits ohne Compaction/Tools, aber 23 Meldungen einschließlich Duplikaten.
 Die unveränderten Originalurteile werden nicht nachträglich zu einer Abnahme.
@@ -163,3 +163,57 @@ Collector: Die Satellitendeadline wird am tatsächlichen Versuchsbeginn
 verankert. Das erhält die nominale 600-Sekunden-Fälligkeit bei 300-Sekunden-
 HA-Polls, auch nach Fehlversuchen; keine zusätzliche parallele Abfrage und keine
 Änderung der ursprünglichen Zell-/Empfangszeiten.
+
+## 6. R2: Befunde, Gegenbelege und erhaltene Grenzen
+
+Auch die zweite Grok-4.7/high-Serie auf
+`6395545ee1d1cd87f4358c82a29ce511b909e03f` bleibt **blocked_series**: 15 Meldungen,
+sechs gültige native Kontextaudits ohne Tools/Compaction. Die folgenden
+Korrekturen und Gegenbelege ändern dieses Originalurteil nicht. Eine nächste
+Abnahme benötigt einen neuen gebundenen Stand und tatsächlichen Nachaudit.
+IDs sind nur zusammen mit der Partition eindeutig.
+
+| Partition / ID | Fachliche Einordnung und überprüfbarer Vertrag |
+| --- | --- |
+| production / AS-001 | Der Providerparser hat ausdrücklich die konservative Positivgrenze 1600 W/m². Größere interne `WeatherPoint`-Grenzen qualifizieren keine echten Providerstunden darüber. Die Dunkelstundenpolicy verlangt weiterhin alle drei Komponenten in `[-1,0]` und durchgehend höchstens −6°; keine Dämmerungsnullung oder erfundene Nachtabdeckung. [Vertrag](../technik/forecast-repairs.md#1-kleine-negative-nachtstrahlung). |
+| production / AS-002 | Unmarkierte Legacyintervalle werden nicht nachträglich als kontrollqualifiziert bescheinigt. Gleichgebundene Bestandsnutzung verlangt die dokumentierte externe Betreiberqualifikation. Erstmaliges Binden/Ändern einer Kontrollquelle ändert dagegen den Historyfingerprint und übernimmt keine Altlabels. Native Restore-/Quellenwechseltests prüfen gerade diesen Unterschied; keine heimliche Zertifizierung oder pauschale Historienlöschung. |
+| production / AS-003 | Schattenquartale, Freigabetage und täglicher Drift laufen vertraglich in UTC. Das sind nicht zugesagt unabhängige lokale Sonnentage. Ein Wechsel auf lokale Tage wäre eine Änderung des beauftragten Modells. |
+| production / AS-004 | Korrigierte Lern-GHI und roher kurzfristiger GHI-Nowcast sind die beauftragten unterschiedlichen Rollen. Drei echte Enginearme erhalten dieselbe rohe Umwelt, keinen zweiten Satellitengain. Effektive Transmission und Nowcast können trotzdem Modellverzerrungen kombinieren; Biasfreiheit/Güte sind nicht bewiesen. Kein Refit oder stiller Rollenwechsel. |
+| production / AS-005 | Cachewetter behält seinen alten realen Empfang und die 12-h-Grenze. Originalexport, Vergleichsarchiv und Diagnose erhalten Provenienz; dem kompakten Lernvektor fehlen eigene Alters-/Cachemerkmale. Dieses Diagnose-/Modellierungslimit bleibt ausdrücklich offen. Tatsächlich gelieferte degradierte Ausgaben aus Benchmarks zu entfernen würde Ausfälle der operativen Politik verbergen. [Abgrenzung](../technik/forecast-resilience.md#wettercache-und-abruffehler). |
+| tests-2 / AS-001 | Der vorgelagerte Powerblend 0,5 ist unabhängig von der Zeitkonstante 0,75 h. Das korrekte Restzellintegral integriert genau dieses bereits geblendete Residuum; Qualitätskurven runden lediglich die Ausgabe. Die GHI-Korrektur hat einen anderen Vertrag. Eine Verdopplung wäre kein Integrationsfix. [Parameter](../technik/implementation-contract.md#lokale-eingaben-und-nowcast). |
+| tests-2 / AS-002 | Zusätzliche Polls/Republikationen eines gehaltenen nativen HA-Integrals können wirklich Energie vor dem ausgewiesenen Anker bis in Join/Fit einschleusen. Das vorhandene native Gegenbeispiel ist absichtlich negativ und bleibt erhalten: dieser Pfad ist **nicht behoben oder sicher**. Der qualifizierte Quellenvertrag schließt ihn aus beziehungsweise verlangt echten externen Resync. Eine allgemeine Ausgangskappe oder Momentanleistung beweist den Rechencommit nicht. [Quellengrenze](../technik/measurement-validity.md). |
+| tests-2 / AS-003 | Die tatsächlich veröffentlichte Statuspolicy enthält bereits die getrennten 1/5-s-Kontinuitätsgrenzen und `max_partial_support_gap_seconds=288` samt `partial_support_does_not_assert_continuity`. Join/Fit prüfen 92 %, Ränder und 288 s unabhängig. Weder 1/5 s auf 288 s erweitern noch gültige native Teilstützung pauschal entfernen. |
+| tooling / AS-001 | Mehrteilige Stundenwerte belegen keine erst nach Summierung gemeinsam gekappte Ausgangskurve. Ein Stundenclip ist nicht gleichwertig: zwei Arrayfolgen `[400,400,0,0]` Wh ergeben bei gemeinsamer 2000-W-Kappe korrekt 1000 Wh, nicht 1600 Wh. Stundenaggregation benötigt explizite Topologie/Provenienz; andernfalls native synchrone Viertelstunden verwenden oder den Ausgangsvergleich unqualifiziert lassen. |
+| tooling / AS-002 | `evaluate.main` muss sein geparstes `as_of` auch an die Vergleichsarchivvalidierung weiterreichen. Das native Score-Issuegate blockierte spätere Ausgaben bereits vorher; bestätigter Validierungsfehler ist nicht bestätigte Score-Leakage. Der bestehende Loader lehnt ein Gesamtarchiv mit nachzeitigen Receipts geschlossen ab, statt einzelne Snapshots heimlich auszuwählen. |
+| tooling / AS-003 | Das konstruierte NON-OK-Relayhandoff wird vom echten Parser/Dateireader als `latest_attempt_failed` gelesen. Genannte Erfolgsfelder sind dort nicht erforderlich. Der Fehlerersatz ist beabsichtigt; einen alten Erfolg weiterzubenutzen oder einen neuen Satellitenrequest/-empfang zu erfinden wäre falsch. |
+| tooling / AS-004 | Die vorgesehene getrennte Messinstallation liegt unter `helper/scripts` und `helper/bootstrap`, nicht im unveränderten Repoimportpfad. Die unveränderte native Prozessprobe erzeugt dort einen vollständigen Sidecar. Falsche Einrichtung lässt Zusatztelemetrie ausfallen; fehlende Marker sperren deren Messabnahme, nicht den eigentlichen Archivjob. |
+| integration / AS-001 | Ein konstantes originales Zellmittel über exakt den gemessenen Support zu integrieren ergibt dieselbe Baseline wie der reguläre Join. Neue Vollfeatureproben prüfen diese Identität und ganze Energiedeltas. Teilmessmittel sind dennoch kein bewiesenes vollständiges Stundenmittel: Samplingbias bei nichtzufälligen Randlücken bleibt eine [ausgewiesene Näherungsgrenze](../technik/measurement-learning.md#nur-lokaler-build-0225-kleine-echte-unterbrechungen-lokal-behandeln). |
+| integration / AS-002 | Bestätigt: RAW-Bias-Kandidaten wurden vor MTG-Ersetzung berechnet. Die ausgewählte aktive MTG-Stufe wird deshalb vom optionalen RAW-Early-Bias-Shadow ausgeschlossen und als `excluded_inverters` diagnostiziert, auch während eines einzelnen RAW-Fehlerfallbacks. Andere Stufen/MTG aus bleiben unverändert. Vergleichs-/Originalexporte erhalten Fehlendheit statt eines falschen Paars. Die drei eigenen MTG-Arme bleiben getrennt erhalten. |
+| integration / AS-003 | `hacs.json` enthält bereits `homeassistant: 2026.10.2`. Der native Core-Manifestvertrag besitzt keinen solchen Schlüssel; ihn in `manifest.json` einzutragen wäre kein wirksames Mindestversionsgate. Manuelle Installation auf älterem Core ist damit nicht abgesichert und wird nicht behauptet. |
+
+Die neuen nativen Regressionen in `tests/test_mtg_production_regressions.py`
+prüfen die Shadow-Teilmenge einschließlich AC-Geschwisterstufe, ausgeschaltetem
+MTG und explizitem MTG-Fehlerfallback über Coordinator, Originalexport und
+Vergleichsaufrufer. Original-RAW-Archiv und operative Kurve bleiben eigenständig.
+Die vier Gegenbelege zu Originalzellen und Metadaten sind keine umfassende
+Versionsmatrix, keine Quellenzertifizierung und keine empirische Modellabnahme.
+
+Die drei stündlichen Aufnahmewege (`entry_ids`, `reference_entry_ids`, mehrere
+`wh_period_entities`-Arraygruppen) verlangen jetzt bei mehreren Beiträgen
+`hourly_aggregation=independent_outputs|shared_output_prelimited`, kanonische
+`measurement_boundary` und eine nichtleere `measurement_boundary_evidence`.
+`shared_output_prelimited` erklärt eine **bereits gemeinsam begrenzte Summe**,
+nicht bloß separat begrenzte Arrays. Das bleibt eine prüfpflichtige Deklaration,
+keine automatische Zertifizierung. Unklare/noch gemeinsam zu begrenzende
+Stundensummen werden vor Aufnahme abgewiesen, auch bei direkten Builderaufrufen;
+keine Nullkurve, kein Append und kein erfundener Ausfallsreceipt. Singleaggregate,
+Dayunion innerhalb einer Arraygruppe und native Viertelstundenkappen behalten
+ihre bisherigen Verträge. Alte mehrteilige Stundenmappings benötigen eine
+explizite belegte Migration, keine automatische produktive Umetikettierung.
+
+Die echten CLI-Regressionen in `tests/test_capture_ha.py` und
+`tests/test_comparison_archive.py` prüfen Konfigurationsabbruch vor Zugriff,
+Original-/Reporterhalt und dasselbe `as_of` bei Archivmaterialisierung und
+Evaluation. Derselbe gemischte Gesamtexport bleibt bei früherem Stichtag
+unzulässig und wird erst mit zulässigem späterem Stichtag lesbar; der Fix
+behauptet keine nachträgliche Einzel-Snapshotselektion.

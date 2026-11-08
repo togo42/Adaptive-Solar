@@ -65,7 +65,7 @@ diese Aktionen nicht und umgeht keine Marketplace-Kontobestätigung.
 ## Installation und Bedienung
 
 1. [Plattform und Abhängigkeiten prüfen](docs/anwendung/installation.md).
-   Die Metadatenuntergrenze ist Core **2026.10.2**; der native Testvertrag
+   Die Distributionsuntergrenze in `hacs.json` ist Core **2026.10.2**; der native Testvertrag
    verwendet **2026.10.4 / Python 3.14**. Frühere Nachweise für .2/.3 sind
    historisch. Die automatische Musl-Lieferung gilt nur für **HAOS amd64 /
    normales CPython 3.14 / Musl ≥1.2**; andere ABIs benötigen neue Artefakte.
