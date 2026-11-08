@@ -29,7 +29,10 @@ COLLECTOR_FILES = {"collect_irradiance_live.py", "collect_irradiance.py", "colle
 REMOTE_PUBLISH = r'''
 from pathlib import Path
 import hashlib, json, os, stat, sys, tempfile
-root=Path('/config/adaptive_solar_inputs')
+# /config is the administrator-selected HA root; an SSH app may expose it
+# through an alias. Resolve only that root, never an input suffix or file.
+config=Path('/config').resolve(strict=True)
+root=config/'adaptive_solar_inputs'
 assert not any(p.is_symlink() for p in (root,*root.parents))
 root.mkdir(mode=0o700,exist_ok=True)
 target=root/'mtg-latest.json'

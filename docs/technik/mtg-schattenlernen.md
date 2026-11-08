@@ -175,17 +175,16 @@ des Collectors wird weiterverwendet, nicht neu erfunden. Optional kann
 strikter Hostprüfung ausschließlich die feste HA-Eingabedatei atomar übertragen.
 Keine automatische Einrichtung von Zugangsdaten, kein Hostkey-Akzeptieren.
 
-Die unveränderte öffentliche SSH-Publishervorlage verlangt auf dem SSH-Ziel
-einen symlinkfreien `/config`-Pfad. Ein SSH-App-Alias `/config → /homeassistant`
-erfüllt diese Voraussetzung **nicht**; ein laufender Collector allein belegt
-deshalb keine erfolgreiche Zustellung. Für einen solchen konkreten Bestand
-ist ein gesondert geprüfter Transportadapter erforderlich, der ausschließlich
-den bekannten Konfigurationsroot kanonisiert, den kanonischen Zielroot explizit
-bindet und sämtliche Suffix-/Datei-/Größen-/Schema-/Atomic-/Readbackgates erhält.
-Keine allgemeine Symlinkerlaubnis, kein Dockerzugriff oder Abschalten eines
-App-Schutzmodus als stillschweigender Ausweg. Die HA-Leserprüfung oben erhält
-ihren vertrauten Root dagegen direkt aus `hass.config.config_dir`, nicht aus
-der Mountansicht einer anderen App.
+Die öffentliche SSH-Publishervorlage kanonisiert ausschließlich den festen,
+vom Betreiber eingerichteten `/config`-Root. Ein legitimer SSH-App-Rootalias
+wird damit unterstützt; Suffix `adaptive_solar_inputs`, Zieldatei und ihre
+kanonischen Vorfahren bleiben symlinkfrei, sämtliche Datei-/Größen-/Schema-/
+Atomic-/Readbackgates erhalten. Ein laufender Collector allein belegt noch
+keine erfolgreiche Zustellung. Ein enger privater Adapter kann zusätzlich den
+erwarteten kanonischen Zielroot fest binden. Keine allgemeine Symlinkerlaubnis,
+kein Dockerzugriff oder Abschalten eines App-Schutzmodus als Ausweg.
+Die HA-Leserprüfung erhält ihren vertrauten Root dagegen direkt aus
+`hass.config.config_dir`, nicht aus der Mountansicht einer anderen App.
 
 Fehlt dem Collectorhost bereits eingerichteter SSH-Zugang zu HA, **keinen neuen
 Rootzugang erfinden**. Der reine Dateihelfer `scripts/relay_mtg_shade_input.py`

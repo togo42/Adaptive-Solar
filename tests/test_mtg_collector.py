@@ -1,5 +1,10 @@
 """The production runner reuses one collector and only transfers real receipts."""
+import builtins
+from contextlib import redirect_stdout
+import io
+import json
 from pathlib import Path
+import shlex
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -84,3 +89,84 @@ def test_pinned_collector_uses_pinned_helpers_not_publishers_module(tmp_path):
     collector = load_collector(tmp_path, manifest)
     assert collector.PIN == "collector-cohort"
     assert sys.modules["scripts.replay_paths"] is original is replay_paths
+
+
+def _execute_public_writer(command, *, input, configured, **kwargs):
+    """Execute the exact emitted remote script; only /config is mapped locally."""
+    remote = shlex.split(command[-1])
+    assert remote[:3] == ['python3', '-B', '-c'] and len(remote) == 4
+    output = io.StringIO()
+    original_import = builtins.__import__
+
+    def imports(name, *args, **kw):
+        if name == 'pathlib':
+            def sandbox_path(value):
+                if value == '/config':
+                    return configured
+                if value == '/config/adaptive_solar_inputs':
+                    return configured / 'adaptive_solar_inputs'
+                return Path(value)
+            return SimpleNamespace(Path=sandbox_path)
+        if name == 'sys':
+            return SimpleNamespace(stdin=SimpleNamespace(buffer=io.BytesIO(input)))
+        return original_import(name, *args, **kw)
+
+    try:
+        with redirect_stdout(output):
+            exec(remote[3], {'__builtins__': {**vars(builtins), '__import__': imports}})
+    except (AssertionError, OSError, ValueError, KeyError) as error:
+        return SimpleNamespace(returncode=1, stdout=b'', stderr=type(error).__name__.encode())
+    return SimpleNamespace(returncode=0, stdout=output.getvalue().encode(), stderr=b'')
+
+
+@pytest.mark.parametrize('alias', [False, True])
+def test_real_public_ssh_writer_trusts_only_fixed_config_root(tmp_path, alias):
+    real = tmp_path / 'real-config'
+    real.mkdir()
+    configured = tmp_path / 'config-alias' if alias else real
+    if alias:
+        configured.symlink_to(real, target_is_directory=True)
+    source = tmp_path / 'source.json'
+    raw = json.dumps({'schema': 'mtg-shade-handoff-v1', 'received_at': '2026-11-08T10:11:12Z'}).encode()
+    source.write_bytes(raw)
+    with patch('scripts.collect_mtg_shade.subprocess.run',
+               side_effect=lambda command, **kw: _execute_public_writer(command, configured=configured, **kw)):
+        transfer_handoff(source, 'example-host')
+    target = real / 'adaptive_solar_inputs/mtg-latest.json'
+    assert target.read_bytes() == source.read_bytes() == raw
+    assert target.stat().st_mode & 0o777 == 0o600
+    assert not list(target.parent.glob('.mtg-*'))
+
+
+@pytest.mark.parametrize('unsafe', ['suffix_symlink', 'file_symlink', 'hardlink', 'wrong_schema'])
+def test_public_ssh_writer_preserves_suffix_and_file_guards(tmp_path, unsafe):
+    real = tmp_path / 'real-config'
+    real.mkdir()
+    configured = tmp_path / 'config-alias'
+    configured.symlink_to(real, target_is_directory=True)
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    original = outside / 'original.json'
+    original.write_bytes(b'original data')
+    folder = real / 'adaptive_solar_inputs'
+    if unsafe == 'suffix_symlink':
+        folder.symlink_to(outside, target_is_directory=True)
+    else:
+        folder.mkdir()
+    target = folder / 'mtg-latest.json'
+    if unsafe == 'file_symlink':
+        target.symlink_to(original)
+    elif unsafe == 'hardlink':
+        target.hardlink_to(original)
+    else:
+        target.write_bytes(b'previous data')
+    before = target.read_bytes()
+    source = tmp_path / 'source.json'
+    source.write_text(json.dumps({'schema': 'wrong' if unsafe == 'wrong_schema' else 'mtg-shade-handoff-v1'}))
+    with patch('scripts.collect_mtg_shade.subprocess.run',
+               side_effect=lambda command, **kw: _execute_public_writer(command, configured=configured, **kw)):
+        with pytest.raises(ValueError, match='transfer failed'):
+            transfer_handoff(source, 'example-host')
+    assert target.read_bytes() == before
+    assert original.read_bytes() == b'original data'
+    assert not list(folder.glob('.mtg-*'))
