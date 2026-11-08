@@ -8,13 +8,14 @@ the supplied shade table is mutated, and only for an accepted measurement.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Any, Callable, Mapping
 
 from ..const import SENSOR_MAX_AGE_SECONDS
 from .engine import shade_reference_powers
 from .models import InverterConfig, Observation, SiteConfig, finite_number
+from .mtg_shade import MTGSnapshot, corrected_ghi
 from .physics import PhysicsUnavailable, clear_sky_ghi, solar_position
 from .shading import (
     MAX_SHADE_CAP_FRACTION, MAX_SHADE_PAIR_SECONDS, MIN_SHADE_BEAM_ABS_W,
@@ -194,3 +195,54 @@ def evaluate_shade_step(
         },
         "factor": factor,
     }
+
+
+def evaluate_mtg_shade_step(
+    config: SiteConfig, inv: InverterConfig, forecasts, now: datetime,
+    observations: tuple[Observation, ...], shading: BeamShadeTable,
+    stage_input: Mapping[str, Any], snapshot: MTGSnapshot, *,
+    solar_position_fn: Callable | None = None, clear_sky_ghi_fn: Callable | None = None,
+    reference_powers_fn: Callable | None = None,
+) -> dict[str, Any]:
+    """Correct BOTH clearness GHI and reference GHI; preserve raw observations.
+
+    MTG never uses a raw fallback to train its table. Raw-control learning is a
+    separate call/table with the identical output-power boundary and gates.
+    """
+    sun_at = solar_position_fn if solar_position_fn is not None else solar_position
+    raw, stamp = stage_input.get("ghi_w_m2"), stage_input.get("ghi_time")
+    cell = snapshot.latest(now, stamp) if stamp is not None else None
+    corrected = None
+    correction_status = (snapshot.status if snapshot.status != "ok" else "no_fresh_completed_cell") if cell is None else "unavailable_ghi"
+    if cell is not None and raw is not None:
+        try:
+            corrected, correction_status = corrected_ghi(raw, sun_at(config, stamp).elevation_deg, cell)
+        except PhysicsUnavailable:
+            correction_status = "physics_unavailable"
+        if correction_status != "corrected":
+            corrected = None
+    inputs = {**stage_input, "ghi_w_m2": corrected}
+    # shade_reference_powers selects the latest site GHI across all stages. Raw
+    # copies on another stage must not conflict with this corrected observation.
+    corrected_observations = tuple(replace(obs, ghi_w_m2=None) for obs in observations if obs.ghi_w_m2 is None
+                                   or any(getattr(obs, name) is not None for name in ("power_w", "temperature_c", "wind_m_s")))
+    if corrected is not None:
+        corrected_observations += (Observation(stamp, inv.id, ghi_w_m2=corrected),)
+    decision = evaluate_shade_step(
+        config, inv, forecasts, now, corrected_observations, shading, inputs,
+        solar_position_fn=sun_at, clear_sky_ghi_fn=clear_sky_ghi_fn,
+        reference_powers_fn=reference_powers_fn if corrected is not None else lambda *_: None,
+    )
+    return {"decision": decision, "irradiance": {
+        "status": correction_status, "raw_ghi_w_m2": raw, "corrected_ghi_w_m2": corrected,
+        "ghi_time": stamp, "satellite_status": snapshot.status,
+        "satellite_received_at": snapshot.received_at,
+        "satellite_latest_complete_end": snapshot.latest_complete_end,
+        "satellite_latest_interval_end": snapshot.latest_interval_end,
+        "satellite_missing_tail_cells": snapshot.missing_tail_cells,
+        "satellite_missing_cells": snapshot.missing_cells,
+        "satellite_lag_seconds": ((snapshot.received_at - snapshot.latest_complete_end).total_seconds()
+                                  if snapshot.received_at is not None and snapshot.latest_complete_end is not None else None),
+        "cell_start": cell.start if cell else None, "cell_end": cell.end if cell else None,
+        "direct_fraction": cell.direct_fraction if cell else None,
+    }}

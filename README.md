@@ -17,6 +17,15 @@ Temperatur, Wind, horizontale Globalstrahlung und PV-Leistung unterstützen
 kurzfristige Korrekturen. Ohne qualifizierte Lernhistorie bleibt die Physik aktiv.
 Ein gemeinsamer Zähler kann keine Einzelstringverluste identifizieren.
 
+**Neuer opt-in-MVP:** [MTG-Schattenlernen](docs/technik/mtg-schattenlernen.md)
+verwendet die eingefrorene Satellitenkorrektur nur für einen getrennten
+DC-Lernpfad. Rohsensor und lokaler GHI-Nowcast bleiben unverändert; RAW-Kontrolle,
+MTG-Profil und ursprünglicher Lernstand bleiben getrennt. Kleine Messlücken
+erhalten gültige ganze Messstücke bei weiterhin mindestens 92 % Unterstützung.
+Der zusätzliche [Satelliten-Nowcast](docs/archiv/satelliten-nowcast-shadow.md)
+bleibt ausschließlich Shadow. Der folgende 0.2.24-Abschnitt ist der historische
+Veröffentlichungs-/Installationsnachweis, nicht der Aktivierungsnachweis des MVP.
+
 **Installierter Stand 0.2.24, Stand 06.11.2026: Installation bestätigt,
 aktueller Vierquellen-/Exportnachlauf erfolgreich; keine vollständige Gesamtabnahme.** Nach manuellem
 Download und genau einem Core-Neustart durch den Nutzer sind Core 2026.11.0,

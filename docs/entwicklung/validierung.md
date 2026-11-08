@@ -68,7 +68,7 @@ bewerten. Ein fokussierter lokaler Nachreview ist keine neue externe Vollabnahme
 die folgenden Transfer-, Integritäts- und Abschlussregeln bleiben erhalten.
 
 Seit der Korrektur vom 29.10.2026 gehoeren auch ausgelieferte `.service`-
-und `.timer`-Dateien ausdruecklich zum oeffentlichen Textscope. Alle zwoelf
+und `.timer`-Dateien ausdruecklich zum oeffentlichen Textscope. Alle ausgelieferten
 systemd-Vorlagen unter `deploy/` (einschliesslich der getrennten Actuals-/
 Referenzjobs und der bisherigen Observations-Vorlagen) werden vollstaendig samt Hash/Byteoffsets
 eingebettet und bis zum Abschluss auf Aenderungen geprueft. Aeltere

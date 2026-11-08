@@ -1,0 +1,13 @@
+[Unit]
+Description=Relay existing MTG handoff through existing SSH routes (no acquisition)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/adaptive-solar-mtg-relay/current
+UMask=0077
+EnvironmentFile=%h/adaptive-solar-mtg-relay/data/relay.env
+ExecStart=%h/prognosemodelle/.venv/bin/python -B scripts/relay_mtg_shade_input.py --source-ssh ${MTG_SOURCE_SSH} --source-path ${MTG_SOURCE_PATH} --target-ssh ${MTG_TARGET_SSH} --site-json %h/adaptive-solar-mtg-relay/data/site.json --output %h/adaptive-solar-mtg-relay/data/mtg-relayed.json
+TimeoutStartSec=45
+NoNewPrivileges=true
+PrivateTmp=true

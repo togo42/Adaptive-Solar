@@ -1,0 +1,18 @@
+[Unit]
+Description=Adaptive Solar single MTG collector and local learning handoff
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/adaptive-solar-mtg/current
+UMask=0077
+LoadCredentialEncrypted=ha-auth:%h/.config/adaptive-solar-archive/ha-auth.cred
+ExecStart=%h/adaptive-solar-archive/current/.venv/bin/python -B scripts/collect_mtg_shade.py --collector-checkout %h/irradiance-study-live/current --collector-manifest %h/adaptive-solar-mtg/data/collector-pins.json --config %h/adaptive-solar-mtg/data/config.json --archive %h/adaptive-solar-mtg/data/archive --handoff-output %h/adaptive-solar-mtg/data/mtg-latest.json --continuous
+Restart=on-failure
+RestartSec=600
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

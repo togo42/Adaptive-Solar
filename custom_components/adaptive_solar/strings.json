@@ -16,11 +16,13 @@
           "archive_export": "Archive original inputs (private export buffer)",
           "physics_substeps": "Physics substeps (1 = legacy, >1 = candidate)",
           "power_nowcast_window_minutes": "Nowcast smoothing window (0 = off)",
-          "archive_source_report_profile": "Diagnostic detail in original-input archive"
+          "archive_source_report_profile": "Diagnostic detail in original-input archive",
+          "mtg_shade": "MTG shade learning (optional separate DC source binding)"
         },
         "description": "Free Open-Meteo API for private noncommercial use. Existing inverters and strings are shown sequentially when editing.",
         "data_description": {
-          "archive_source_report_profile": "Sparse nights stores unchanged night readings less often for diagnostics. Forecasts, measurement collection and learning remain unchanged. Only applies when original-input archiving is enabled."
+          "archive_source_report_profile": "Sparse nights stores unchanged night readings less often for diagnostics. Forecasts, measurement collection and learning remain unchanged. Only applies when original-input archiving is enabled.",
+          "mtg_shade": "Off by default ({}). Object with enabled, inverter_id, power_entity_id and satellite_path under adaptive_solar_inputs/. Shade learning only; local GHI nowcast is unchanged. Set enabled: false to return to the preserved legacy raw state."
         }
       },
       "inverter": {
@@ -83,7 +85,8 @@
       "at_least_one_inverter": "At least one output stage is required.",
       "invalid_string": "Invalid string, horizon or mapping. Each output stage needs at least one string.",
       "invalid_weather_models": "Select at least one valid weather model.",
-      "invalid_site": "Invalid numeric site setting."
+      "invalid_site": "Invalid numeric site setting.",
+      "invalid_mtg_shade": "Invalid MTG source binding. Check the switch, output power and local JSON input path."
     }
   },
   "options": {
@@ -102,11 +105,13 @@
           "archive_export": "Archive original inputs (private export buffer)",
           "physics_substeps": "Physics substeps (1 = legacy, >1 = candidate)",
           "power_nowcast_window_minutes": "Nowcast smoothing window (0 = off)",
-          "archive_source_report_profile": "Diagnostic detail in original-input archive"
+          "archive_source_report_profile": "Diagnostic detail in original-input archive",
+          "mtg_shade": "MTG shade learning (optional separate DC source binding)"
         },
         "description": "Free Open-Meteo API for private noncommercial use. Existing inverters and strings are shown sequentially when editing.",
         "data_description": {
-          "archive_source_report_profile": "Sparse nights stores unchanged night readings less often for diagnostics. Forecasts, measurement collection and learning remain unchanged. Only applies when original-input archiving is enabled."
+          "archive_source_report_profile": "Sparse nights stores unchanged night readings less often for diagnostics. Forecasts, measurement collection and learning remain unchanged. Only applies when original-input archiving is enabled.",
+          "mtg_shade": "Off by default ({}). Object with enabled, inverter_id, power_entity_id and satellite_path under adaptive_solar_inputs/. Shade learning only; local GHI nowcast is unchanged. Set enabled: false to return to the preserved legacy raw state."
         }
       },
       "inverter": {
@@ -169,7 +174,8 @@
       "at_least_one_inverter": "At least one output stage is required.",
       "invalid_string": "Invalid string, horizon or mapping. Each output stage needs at least one string.",
       "invalid_weather_models": "Select at least one valid weather model.",
-      "invalid_site": "Invalid numeric site setting."
+      "invalid_site": "Invalid numeric site setting.",
+      "invalid_mtg_shade": "Invalid MTG source binding. Check the switch, output power and local JSON input path."
     }
   },
   "entity": {

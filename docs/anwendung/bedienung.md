@@ -41,6 +41,7 @@ kurzfristige Korrekturen, kumulative Energie ermöglicht spätere Lernlabels.
 | Globalstrahlung / `irradiance_entity_id` | Optional: echte horizontale Globalstrahlung in W/m² oder kW/m², keine Beleuchtungsstärke in Lux |
 | Physik-Teilschritte / `physics_substeps` | Standard 1 = bisheriger Mittelpunkt; 2, 4, 6 oder 12 aktivieren interne Zeitintegration als Kandidaten |
 | Leistungs-Nowcast-Fenster / `power_nowcast_window_minutes` | Standard 0 = bisheriger Einzelbericht; 1–15 Minuten aktivieren die zeitgewichtete normierte Residualglättung |
+| MTG-Schattenlernen / `mtg_shade` | Neuer separater opt-in-DC-Lernpfad, Standard `{}` = aus. Objekt mit `enabled`, `inverter_id`, `power_entity_id` (DC-Ausgang) und `satellite_path`. [Einrichtung, Diagnose und Abschalten](../technik/mtg-schattenlernen.md); kein Satelliten-Nowcast-Schalter |
 
 Mit `best_match` beginnen. Zusätzliche Wettermodelle werden gleichgewichtet, soweit
 sie das jeweilige Intervall gültig abdecken. Mehr Modelle sind kein belegter

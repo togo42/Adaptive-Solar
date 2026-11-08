@@ -13,6 +13,16 @@ oder Änderung der Datenflüsse.
 
 ## 1. Externe Verbindungen
 
+**Neuer optionaler MTG-MVP:** Die HA-Integration liest eine private lokale
+Eingabedatei, ohne selbst eine zusätzliche Satellitenverbindung aufzubauen. Ein
+ausdrücklich eingerichteter vorhandener externer Collector fragt dafür die
+Open-Meteo Satellite Radiation API mit Standortkoordinaten, Produktkennung,
+Zeitraum und Strahlungsvariablen ab. Die normalisierte Handoffdatei enthält
+Standort, Komponentenwerte, Zell- und tatsächliche Empfangszeiten, aber keine
+HA-States oder Zugangsdaten. Optionaler SSH-Transport verwendet vorhandene
+Zugänge; er richtet keine Schlüssel oder Hostvertrauensstellungen automatisch ein.
+[Betrieb und Rückweg](../technik/mtg-schattenlernen.md).
+
 | Vorgang | Ziel und übertragene Daten |
 | --- | --- |
 | Wetterabruf | HTTPS `api.open-meteo.com/v1/forecast`: Breitengrad, Längengrad, Modellkennung, Wettervariablen, Horizont, Einheiten und UTC-Zeitformat; außerdem netzbedingt die öffentliche Quell-IP |
@@ -53,6 +63,14 @@ entsteht keine zusätzliche externe Datenübertragung; fehlgeschlagene Abrufe
 können weiter wiederholt werden. [Cache- und Fehlerdiagnosen](../technik/forecast-resilience.md).
 
 ## 2. Lokale Daten
+
+Bei opt-in-MTG kommt genau ein separater fester Store
+`adaptive_solar.<entry_id>.mtg_shade_v1` mit OUTPUT-RAW-/MTG-Tabellen, Quellenbindung
+und Fallbackbeginn hinzu. Er verändert den bisherigen RAW-Store nicht. Seine
+Fenster unterliegen denselben Größen-/Freigabegrenzen wie die alte Tabelle.
+Originalexporte enthalten dann drei eingefrorene Vergleichsarme, Entscheidungen
+und Quellenzeiten zusätzlich; ihre eigenen Journal-/Hostretentionsgrenzen gelten
+weiter. Ohne aktivierten Export entstehen daraus keine regulären Recorderreihen.
 
 Standort, Geometrie, numerische Modellparameter und optionale Entitybindungen
 liegen im nativen HA-Konfigurationseintrag beziehungsweise dessen Optionen.

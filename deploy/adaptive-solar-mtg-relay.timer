@@ -1,0 +1,11 @@
+[Unit]
+Description=Relay MTG file each minute, without changing source timestamps
+
+[Timer]
+OnCalendar=*-*-* *:*:00 UTC
+Persistent=true
+AccuracySec=1s
+Unit=adaptive-solar-mtg-relay.service
+
+[Install]
+WantedBy=timers.target

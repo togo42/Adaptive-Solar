@@ -51,6 +51,7 @@ die separate Liste angenommener ML-Ziele ist nicht im Release enthalten.
 | [Messintervalle ab 0.2.13](technik/messintervalle-92-prozent.md) | Historischer Ausgangsvertrag; spätere Ergänzungen sind gekennzeichnet |
 | [Ablehnungsdiagnose](technik/ablehnungsdiagnose.md) | Ziel-/Zeilendetails und echter Fit-Cutoff |
 | [Direktstrahl-Verschattung](technik/adaptive-solar-verschattung.md) | Ursprüngliche Spezifikation mit späteren Vertragsverweisen |
+| [MTG-Schattenlern-MVP](technik/mtg-schattenlernen.md) | Separate opt-in-DC-Aufnahme, eingefrorene Korrektur, drei Kontrollarme, Altersgrenzen und Rückweg |
 | [Schattenfenster-Diagnose](technik/schattenfenster-diagnose.md) | Installierter 0.2.24-Vertrag: lesender Snapshot aller gespeicherten Sonnenfenster, höchstens 648 je Stufe; aktueller Quellen-/Exportnachlauf erfolgreich, Gesamtabnahme und getrennte Consumerprüfung nicht daraus ableitbar |
 | [Physik-/Schatten-/Nowcastoptionen](technik/physics-learning-options.md) | Aktuelle Kandidatenparameter und zeitliche Freigaben |
 | [Früher Bias im Shadow](technik/early-bias-shadow.md) | Beobachteter Kandidat mit eigenen Gates |
@@ -74,6 +75,7 @@ privaten Archivhost voraus; die Prognoseintegration benötigt diesen Host nicht.
 | [Speicher-/Cursorvertrag](archiv/archive-storage-contract.md) | Originale, Transaktionen, Lücken, Pins und Retention |
 | [Speicherung und Transport](archiv/archiv-speicherung-und-transport.md) | Originaldateien/SQLite und spätere Datenbankoptionen |
 | [Speichersparprofile](archiv/speichersparprofile.md) | Vorbereitete getrennte Aufnahmeintervalle, kompakte Qualitätsberichte und optionale Nachtdiagnostik |
+| [Satelliten-Nowcast im Shadow](archiv/satelliten-nowcast-shadow.md) | Zusatznutzen gegen die echte operative GHI-Baseline, feste Kurzleads und Resttag; keine Liveaktivierung |
 
 ## Entwicklung und Validierung
 

@@ -6,6 +6,17 @@ historische Testangaben stehen in den [Prüfnachweisen](../entwicklung/pruefnach
 werden vom Betreiber auf der eigenen Installation ausgeführt. Projektprüfungen und
 ein vorhandenes Release ersetzen die Prüfung der eigenen Plattform nicht.
 
+**Neuer MTG-MVP:** Bei einem gezielten lokalen Rollout zuerst den tatsächlich
+installierten Stand prüfen; niemals den älteren Studiencheckout über eine neuere
+Produktion kopieren. Die Umsetzung basiert auf 0.2.24 und lässt dessen native
+ML-Lieferung unverändert. Komponenten, betroffene Optionen und Lernstores gezielt
+sichern; Codeinstallation benötigt einen gesondert freigegebenen Core-Neustart.
+Der zusätzliche Collector/Handoff und die separate `mtg_shade`-Option werden
+ausdrücklich eingerichtet, nicht automatisch durch Download aktiviert.
+Abschalten der Option lädt nur den Eintrag neu und kehrt zum erhaltenen RAW-Pfad
+zurück. Keine Einträge löschen oder internen Stores editieren.
+[Vollständiger Betrieb und Rückweg](../technik/mtg-schattenlernen.md).
+
 ## 1. Plattform und Voraussetzungen
 
 | Kombination | Nachweis und Grenze |

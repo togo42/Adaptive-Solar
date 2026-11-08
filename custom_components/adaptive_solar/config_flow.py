@@ -15,6 +15,7 @@ from .const import CONF_SITE, DOMAIN, NAME
 from .archive_export import CONF_ARCHIVE_EXPORT
 from .diagnostic_export import CONF_SOURCE_REPORT_PROFILE, FULL, PROFILES
 from .core.models import MAX_FORECAST_DAYS, HorizonPoint, InverterConfig, SiteConfig, StringConfig
+from .mtg_options import CONF_MTG_SHADE, validate_mtg_options
 
 MODELS = ["best_match", "icon_seamless", "icon_global", "icon_eu", "icon_d2", "ecmwf_ifs025", "gfs_seamless"]
 
@@ -86,12 +87,22 @@ class _Editor:
                 errors["base"] = "invalid_site"
             if not errors:
                 # Validate before mutating an in-progress options edit.
+                mtg = values.pop(CONF_MTG_SHADE, getattr(self, "_mtg_shade", {}))
+                try:
+                    mtg = validate_mtg_options(mtg)
+                except ValueError:
+                    return self.async_show_form(step_id="site", errors={"base": "invalid_mtg_shade"},
+                                                data_schema=self._site_schema())
+                self._mtg_shade = deepcopy(mtg)
                 self._archive_export = values.pop(CONF_ARCHIVE_EXPORT, getattr(self, "_archive_export", False))
                 self._source_report_profile = values.pop(CONF_SOURCE_REPORT_PROFILE, getattr(self, "_source_report_profile", FULL))
                 for key in ("temperature_entity_id", "wind_entity_id", "irradiance_entity_id"):
                     self._site.pop(key, None)
                 self._site.update(values)
                 return await self.async_step_inverter()
+        return self.async_show_form(step_id="site", data_schema=self._site_schema(), errors=errors)
+
+    def _site_schema(self):
         schema = {}
         field(schema, CONF_ARCHIVE_EXPORT, getattr(self, "_archive_export", False), selector.BooleanSelector())
         field(schema, CONF_SOURCE_REPORT_PROFILE, getattr(self, "_source_report_profile", FULL),
@@ -107,7 +118,8 @@ class _Editor:
         field(schema, "temperature_entity_id", defaults.get("temperature_entity_id"), entity("temperature"), False)
         field(schema, "wind_entity_id", defaults.get("wind_entity_id"), entity("wind_speed"), False)
         field(schema, "irradiance_entity_id", defaults.get("irradiance_entity_id"), entity("irradiance"), False)
-        return self.async_show_form(step_id="site", data_schema=vol.Schema(schema), errors=errors)
+        field(schema, CONF_MTG_SHADE, getattr(self, "_mtg_shade", {}), selector.ObjectSelector(), False)
+        return vol.Schema(schema)
 
     def _validate_output_bindings(self, inverter):
         values = [value for value in (inverter.power_entity_id, inverter.energy_entity_id) if value]
@@ -268,6 +280,9 @@ class AdaptiveSolarConfigFlow(_Editor, config_entries.ConfigFlow, domain=DOMAIN)
     def _finish(self):
         site = SiteConfig.from_dict(self._site)
         data = {CONF_SITE: site.to_dict()}
+        mtg = validate_mtg_options(getattr(self, "_mtg_shade", {}), site)
+        if mtg:
+            data[CONF_MTG_SHADE] = mtg
         if getattr(self, "_archive_export", False):
             data[CONF_ARCHIVE_EXPORT] = True
         if getattr(self, "_source_report_profile", FULL) != FULL:
@@ -284,6 +299,8 @@ class AdaptiveSolarOptionsFlow(_Editor, config_entries.OptionsFlow):
     """Revisit existing equipment and add or remove it during the same flow."""
 
     async def async_step_init(self, user_input=None):
+        self._mtg_shade = deepcopy(self.config_entry.options.get(CONF_MTG_SHADE,
+            self.config_entry.data.get(CONF_MTG_SHADE, {})))
         self._archive_export = self.config_entry.options.get(CONF_ARCHIVE_EXPORT, self.config_entry.data.get(CONF_ARCHIVE_EXPORT, False)) is True
         self._source_report_profile = self.config_entry.options.get(CONF_SOURCE_REPORT_PROFILE,
             self.config_entry.data.get(CONF_SOURCE_REPORT_PROFILE, FULL))
@@ -293,6 +310,9 @@ class AdaptiveSolarOptionsFlow(_Editor, config_entries.OptionsFlow):
     def _finish(self):
         site = SiteConfig.from_dict(self._site)
         data = {CONF_SITE: site.to_dict()}
+        mtg = validate_mtg_options(getattr(self, "_mtg_shade", {}), site)
+        if mtg or self.config_entry.data.get(CONF_MTG_SHADE):
+            data[CONF_MTG_SHADE] = mtg
         if getattr(self, "_archive_export", False) or self.config_entry.data.get(CONF_ARCHIVE_EXPORT):
             data[CONF_ARCHIVE_EXPORT] = getattr(self, "_archive_export", False)
         if getattr(self, "_source_report_profile", FULL) != FULL or self.config_entry.data.get(CONF_SOURCE_REPORT_PROFILE):

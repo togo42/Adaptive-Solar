@@ -16,11 +16,13 @@
           "archive_export": "Originaleingaben archivieren (privater Exportpuffer)",
           "physics_substeps": "Physik-Teilintervalle (1 = bisherig, >1 = Kandidat)",
           "power_nowcast_window_minutes": "Nowcast-Glättungsfenster (0 = aus)",
-          "archive_source_report_profile": "Diagnoseumfang im Originalexport"
+          "archive_source_report_profile": "Diagnoseumfang im Originalexport",
+          "mtg_shade": "MTG-Schattenlernen (optionale separate DC-Quellenbindung)"
         },
         "description": "Nur private, nichtkommerzielle Nutzung der kostenlosen Open-Meteo-API. Bestehende Wechselrichter und Strings werden beim Bearbeiten nacheinander angezeigt.",
         "data_description": {
-          "archive_source_report_profile": "Bei „Nachts sparsam“ werden gleichbleibende Nachtwerte seltener für die Diagnose gespeichert. Prognose, Messwerterfassung und Lernen bleiben unverändert. Wirkt nur bei aktiviertem Originalexport."
+          "archive_source_report_profile": "Bei „Nachts sparsam“ werden gleichbleibende Nachtwerte seltener für die Diagnose gespeichert. Prognose, Messwerterfassung und Lernen bleiben unverändert. Wirkt nur bei aktiviertem Originalexport.",
+          "mtg_shade": "Standard aus ({}). Objekt mit enabled, inverter_id, power_entity_id und satellite_path unter adaptive_solar_inputs/. Nur Schattenlernen; der lokale GHI-Nowcast bleibt unverändert. Abschalten mit enabled: false erhält den bisherigen Roh-Lernstand."
         }
       },
       "inverter": {
@@ -83,7 +85,8 @@
       "at_least_one_inverter": "Mindestens eine Ausgabestufe ist erforderlich.",
       "invalid_string": "Stringdaten, Horizont oder Zuordnung ungültig. Jede Ausgabestufe benötigt mindestens einen String.",
       "invalid_weather_models": "Mindestens ein gültiges Wettermodell auswählen.",
-      "invalid_site": "Ungültige numerische Standorteinstellung."
+      "invalid_site": "Ungültige numerische Standorteinstellung.",
+      "invalid_mtg_shade": "Ungültige MTG-Quellenbindung. Schalter, Ausgangsleistung und lokalen JSON-Eingabepfad prüfen."
     }
   },
   "options": {
@@ -102,11 +105,13 @@
           "archive_export": "Originaleingaben archivieren (privater Exportpuffer)",
           "physics_substeps": "Physik-Teilintervalle (1 = bisherig, >1 = Kandidat)",
           "power_nowcast_window_minutes": "Nowcast-Glättungsfenster (0 = aus)",
-          "archive_source_report_profile": "Diagnoseumfang im Originalexport"
+          "archive_source_report_profile": "Diagnoseumfang im Originalexport",
+          "mtg_shade": "MTG-Schattenlernen (optionale separate DC-Quellenbindung)"
         },
         "description": "Nur private, nichtkommerzielle Nutzung der kostenlosen Open-Meteo-API. Bestehende Wechselrichter und Strings werden beim Bearbeiten nacheinander angezeigt.",
         "data_description": {
-          "archive_source_report_profile": "Bei „Nachts sparsam“ werden gleichbleibende Nachtwerte seltener für die Diagnose gespeichert. Prognose, Messwerterfassung und Lernen bleiben unverändert. Wirkt nur bei aktiviertem Originalexport."
+          "archive_source_report_profile": "Bei „Nachts sparsam“ werden gleichbleibende Nachtwerte seltener für die Diagnose gespeichert. Prognose, Messwerterfassung und Lernen bleiben unverändert. Wirkt nur bei aktiviertem Originalexport.",
+          "mtg_shade": "Standard aus ({}). Objekt mit enabled, inverter_id, power_entity_id und satellite_path unter adaptive_solar_inputs/. Nur Schattenlernen; der lokale GHI-Nowcast bleibt unverändert. Abschalten mit enabled: false erhält den bisherigen Roh-Lernstand."
         }
       },
       "inverter": {
@@ -169,7 +174,8 @@
       "at_least_one_inverter": "Mindestens eine Ausgabestufe ist erforderlich.",
       "invalid_string": "Stringdaten, Horizont oder Zuordnung ungültig. Jede Ausgabestufe benötigt mindestens einen String.",
       "invalid_weather_models": "Mindestens ein gültiges Wettermodell auswählen.",
-      "invalid_site": "Ungültige numerische Standorteinstellung."
+      "invalid_site": "Ungültige numerische Standorteinstellung.",
+      "invalid_mtg_shade": "Ungültige MTG-Quellenbindung. Schalter, Ausgangsleistung und lokalen JSON-Eingabepfad prüfen."
     }
   },
   "entity": {

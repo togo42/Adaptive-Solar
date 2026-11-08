@@ -11,6 +11,12 @@ Tabelle ist kein Nachweis eines Forecastvorsprungs. Dafür bleibt
 
 ## 1. Zweck
 
+Der neue [MTG-MVP](mtg-schattenlernen.md) ergänzt diese historische
+Roh-GHI-Spezifikation um einen separat gebundenen DC-Aufnahmepfad. Er erhält
+Viertelstundenzählung, Freigabe, Retention und Drift; korrigierte GHI erreicht
+Gate und P0/P1 gemeinsam. Kurzfristige Satellitenfrische ist keine Bedingung
+für die weitere Anwendung eines schon freigegebenen langlebigen Profils.
+
 Das Dokument legt fest, wie nahe Teilverschattung großer Modulflächen gelernt
 werden soll, wenn kein belastbares Horizontprofil messbar ist und zwei Flächen
 dieselbe Ausgangsstufe und denselben Zähler teilen. Abschnitt 6 schneidet diese

@@ -16,6 +16,7 @@ from time import perf_counter
 from pathlib import Path
 from typing import Any, Mapping
 from uuid import uuid4
+from urllib.parse import quote, unquote
 
 from homeassistant.core import callback
 from homeassistant.helpers.event import async_track_state_change_event, async_track_state_report_event
@@ -26,7 +27,7 @@ from homeassistant.util.async_ import run_callback_threadsafe
 
 from .const import (
     COUNTER_PLAUSIBILITY_WINDOW_SECONDS, COUNTER_PENDING_WAIT_SECONDS, MEASUREMENT_CONTRACT, DOMAIN, MAX_ARCHIVE_ROWS, MAX_ENERGY_GAP_SECONDS, MAX_TRAINING_ROWS,
-    MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR, MAX_MEASUREMENT_SINGLE_GAP_SECONDS,
+    MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR, MAX_MEASUREMENT_SINGLE_GAP_SECONDS, MAX_PARTIAL_MEASUREMENT_GAP_SECONDS,
     RETENTION_DAYS, SENSOR_MAX_AGE_SECONDS, UPDATE_SECONDS, MAX_MEASUREMENT_PARTS, MAX_MEASUREMENT_PARTS_PER_ROW,
     MEASUREMENT_DETAIL_SECONDS,
 )
@@ -40,7 +41,11 @@ from .core.models import ForecastPoint, Observation, SiteConfig, TrainingSample,
 from .core.nowcast import PowerObservationHistory
 from .core.rejection import RejectionDetails, detail_time
 from .core.physics import clear_sky_ghi, solar_position
-from .core.shade_learning import evaluate_shade_step
+from .core.shade_learning import evaluate_mtg_shade_step, evaluate_shade_step
+from .core.mtg_shade import (
+    MAX_RAW_FALLBACK, MAX_SATELLITE_AGE, MTG_MODEL, MTG_MODEL_SOURCE_SHA256, MTG_FIT_END,
+    MTGSnapshot, read_mtg_handoff,
+)
 from .core.shading import (
     BEAM_SHADE_STORE_KEY, BeamShadeTable, feature_solar_angles, shade_factors_compatible,
 )
@@ -49,6 +54,7 @@ from .archive_export import ArchiveExport, CONF_ARCHIVE_EXPORT, json_value, repl
 from .diagnostic_export import CONF_SOURCE_REPORT_PROFILE, FULL, calculate_night_plan
 from .weather import WeatherError
 from .snapshots import config_fingerprints, make_snapshot, provenance, validate_snapshot
+from .mtg_options import CONF_MTG_SHADE, validate_mtg_options
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -634,9 +640,25 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         self._store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.history_v2",
                             serialize_in_event_loop=False)
         self._legacy_store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+        self._mtg_options = validate_mtg_options(entry.options.get(CONF_MTG_SHADE, entry.data.get(CONF_MTG_SHADE)), config)
+        self._mtg_enabled = self._mtg_options.get("enabled", False)
+        self._mtg_raw_shading = BeamShadeTable()
+        self._mtg_shading = BeamShadeTable()
+        self.mtg_shade_status: dict = {"enabled": self._mtg_enabled}
+        self._mtg_fallback_since = None
+        self._mtg_store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.mtg_shade_v1", serialize_in_event_loop=False)
+        self._mtg_store_writable = self._mtg_persistence_active = self._mtg_save_pending = False
+        self._mtg_storage_status = "disabled" if not self._mtg_enabled else "not_loaded"
+        self._mtg_fingerprint = hashlib.sha256(canonical_bytes({
+            "shade_fingerprint": self._shade_fingerprint,
+            "options": {k: v for k, v in self._mtg_options.items() if k != "enabled"},
+            "model": MTG_MODEL, "model_source_sha256": MTG_MODEL_SOURCE_SHA256,
+            "contract": "mtg-shade-output-only-v1",
+        })).hexdigest()
 
     async def async_restore(self) -> None:
         """Restore data, not executable model objects or unverified anchors."""
+        await self._async_restore_mtg()
         await self._async_restore_comparison()
         self._store_writable = False
         try:
@@ -781,6 +803,66 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         archive, intervals, part_count, latest = AdaptiveSolarCoordinator._pruned_history(archive, intervals, datetime.now(UTC))
         return _RestoredHistory(archive, intervals, snapshots, origins, shading, part_count, latest,
                                 size != (len(archive), len(intervals)))
+
+    async def _async_restore_mtg(self):
+        """Independent sibling: option toggles never alter RAW history or hashes."""
+        if not self._mtg_enabled:
+            return
+        self._mtg_store_writable = False
+        def restore():
+            path = Path(self._mtg_store.path)
+            if path.exists() and (not path.is_file() or path.stat().st_size > 8 * 1024 * 1024):
+                raise ValueError("invalid MTG Store size/type")
+            stored = self._read_history_store(self._mtg_store)
+            if stored is None:
+                return "new", BeamShadeTable(), BeamShadeTable(), None
+            if (type(stored.get("schema")) is not int or stored["schema"] != 1
+                    or not isinstance(stored.get("fingerprint"), str) or len(stored["fingerprint"]) != 64
+                    or any(c not in "0123456789abcdef" for c in stored["fingerprint"])):
+                raise ValueError("unrecognized MTG Store")
+            if stored["fingerprint"] != self._mtg_fingerprint:
+                return "new_binding", BeamShadeTable(), BeamShadeTable(), None
+            tables = []
+            for key in ("output_raw", "output_mtg"):
+                value = stored[key]
+                table = BeamShadeTable.from_dict(value, inverter_ids={self._mtg_options["inverter_id"]})
+                if table.to_dict() != value:
+                    raise ValueError("invalid MTG shade table")
+                tables.append(table)
+            fallback = stored.get("raw_fallback_since")
+            fallback = utc_time(datetime.fromisoformat(fallback)) if fallback is not None else None
+            if fallback is not None and fallback > datetime.now(UTC):
+                raise ValueError("future MTG fallback clock")
+            return "restored", *tables, fallback
+        try:
+            state, raw, mtg, fallback = await self.hass.async_add_executor_job(restore)
+        except Exception as err:
+            self._mtg_storage_status = "invalid_preserved_read_only"
+            _LOGGER.warning("Preserving invalid MTG shade history: %s", type(err).__name__)
+        else:
+            self._mtg_raw_shading, self._mtg_shading = raw, mtg
+            self._mtg_fallback_since = fallback
+            self._mtg_store_writable = True
+            self._mtg_storage_status = state
+
+    @callback
+    def _stored_mtg(self):
+        self._mtg_save_pending = False
+        return {"schema": 1, "fingerprint": self._mtg_fingerprint,
+                "model": MTG_MODEL, "fit_last_local_day": MTG_FIT_END,
+                "raw_fallback_since": self._mtg_fallback_since.isoformat() if self._mtg_fallback_since else None,
+                "output_raw": self._mtg_raw_shading.to_dict(), "output_mtg": self._mtg_shading.to_dict()}
+
+    def _stored_mtg_threadsafe(self):
+        if get_ident() == self.hass.loop_thread_id:
+            return self._stored_mtg()
+        return run_callback_threadsafe(self.hass.loop, self._stored_mtg).result()
+
+    @callback
+    def _schedule_mtg_save(self):
+        if self._mtg_persistence_active and not self._closing and not self._mtg_save_pending:
+            self._mtg_save_pending = True
+            self._mtg_store.async_delay_save(self._stored_mtg_threadsafe, 30)
 
     @staticmethod
     def _read_history_store(store):
@@ -955,6 +1037,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         """Enable writes only after first refresh and platform setup succeeded."""
         self._persistence_active = self._store_writable and not self._closing
         self._comparison_persistence_active = self._comparison_store_writable and not self._closing
+        self._mtg_persistence_active = self._mtg_store_writable and not self._closing
         if defer_writes:
             # Native ConfigEntry sets LOADED without yielding after our setup
             # returns. A synchronous commit failure can cancel this callback
@@ -969,6 +1052,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         if self._closing:
             return
         self.export.activate()
+        self._schedule_mtg_save()
         if self._store_writable and not self._closing:
             self._schedule_save()
         if self._comparison_store_writable and not self._closing:
@@ -979,6 +1063,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         """Revoke a deferred commit before platform/coordinator rollback yields."""
         self._closing = True
         self._persistence_active = self._comparison_persistence_active = False
+        self._mtg_persistence_active = False
         if self._setup_commit_handle is not None:
             self._setup_commit_handle.cancel()
             self._setup_commit_handle = None
@@ -1085,6 +1170,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                                        (f"measurement_valid_{inv.id}", inv.measurement_valid_entity_id, "validity")):
                 if entity:
                     roles[entity][role] = kind
+        if self._mtg_enabled:
+            roles[self._mtg_options["power_entity_id"]][f"mtg_output_power_{self._mtg_options['inverter_id']}"] = "power"
         return roles
 
     @staticmethod
@@ -1417,6 +1504,103 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             decision_sink[inv.id] = decision
         return decision["status"]
 
+    def _mtg_stage_input(self, now):
+        """Normalize only the explicitly bound OUTPUT source, not global power."""
+        inv = next(inv for inv in self.site.inverters if inv.id == self._mtg_options["inverter_id"])
+        state = self.hass.states.get(self._mtg_options["power_entity_id"])
+        power = state_number(state, now, "power")
+        stamp = utc_time(getattr(state, "last_reported", None) or state.last_updated) if power is not None else None
+        control = self.hass.states.get(inv.curtailed_entity_id) if inv.curtailed_entity_id else None
+        control_state = self._curtailment_status(inv)
+        predates_clear = (stamp is not None and control_state == "clear"
+                          and stamp <= max(control.last_changed, control.last_updated))
+        since = self._measurement_since(inv) if inv.measurement_valid_entity_id else None
+        invalid = (control_state in ("active", "unknown") or predates_clear
+                   or (inv.measurement_valid_entity_id and (since is None or (stamp is not None and stamp <= since)))
+                   or (power is not None and power > inv.output_cap_w * 1.1))
+        raw = self._shade_inputs[inv.id]
+        return {"power_w": power, "power_time": stamp, "ghi_w_m2": raw["ghi_w_m2"],
+                "ghi_time": raw["ghi_time"], "curtailed_or_invalid": bool(invalid)}
+
+    @staticmethod
+    def _mtg_overlay(original, selected, inverter_id):
+        """Detached selected-stage overlay; never mutate the original RAW table."""
+        value, replacement = original.to_dict(), selected.to_dict()
+        for key in ("inverters", "released", "unqualified_legacy"):
+            if key in value:
+                value[key].pop(inverter_id, None)
+            if inverter_id in replacement.get(key, {}):
+                value.setdefault(key, {})[inverter_id] = replacement[key][inverter_id]
+        return BeamShadeTable.from_dict(value)
+
+    def _calculate_mtg(self, forecasts, now, observations, original, raw_result,
+                       stage_input, satellite, raw_table, mtg_table, fallback_since):
+        """Worker-local tables/arms; only returned state is installed on the loop."""
+        inv = next(inv for inv in self.site.inverters if inv.id == self._mtg_options["inverter_id"])
+        raw_decision = evaluate_shade_step(
+            self.site, inv, forecasts, now, observations, raw_table, stage_input,
+            solar_position_fn=solar_position, clear_sky_ghi_fn=clear_sky_ghi,
+            reference_powers_fn=shade_reference_powers)
+        corrected = evaluate_mtg_shade_step(
+            self.site, inv, forecasts, now, observations, mtg_table, stage_input, satellite,
+            solar_position_fn=solar_position, clear_sky_ghi_fn=clear_sky_ghi,
+            reference_powers_fn=shade_reference_powers)
+        correction_status = corrected["irradiance"]["status"]
+        if correction_status == "corrected":
+            learning_phase, fallback_since = "mtg_corrected", None
+        else:
+            fallback_since = fallback_since if fallback_since is not None else now
+            learning_phase = ("output_raw_control_bounded_fallback"
+                              if timedelta(0) <= now - fallback_since <= MAX_RAW_FALLBACK else "mtg_learning_paused")
+        # The persistent solar-window profile is NOT a short-lived nowcast.
+        # Input freshness gates only new samples; the table's own unchanged
+        # 45-day release/retention/drift policy controls its forecast factors.
+        phase = "output_mtg"
+        neutral = BeamShadeTable()
+        tables = {"no_profile": neutral, "output_raw": raw_table, "output_mtg": mtg_table}
+        # Shared temperature/wind/GHI and control evidence. Power is deliberately
+        # absent in ALL three arms: only learned beam transmission may differ.
+        environment = tuple(replace(obs, power_w=None) for obs in observations)
+        arms = {}
+        results = {}
+        for name, table in tables.items():
+            overlay = self._mtg_overlay(original, table, inv.id)
+            result = self.engine.forecast(forecasts, now, observations=environment, learner=None, shading=overlay)
+            results[name] = result
+            arms[name] = {
+                "points": json_value(tuple(point for point in result.points if point.inverter_id == inv.id)),
+                "table": table.to_dict(), "windows": table.window_diagnostics(inv.id, as_of=now),
+                "decision": (raw_decision if name == "output_raw" else corrected["decision"] if name == "output_mtg" else None),
+            }
+        selected = results[phase]
+        inverter_status = {**(raw_result.inverter_status or {}), inv.id: f"physics_mtg_shade:{phase}"}
+        diagnostic_status = dict(raw_result.diagnostic_status or {})
+        diagnostic_status[f"power_nowcast:{quote(inv.id, safe='')}"] = "disabled:mtg_shade_candidate"
+        diagnostic_status["mtg_shade"] = phase
+        published = replace(raw_result,
+            points=tuple(point for point in raw_result.points if point.inverter_id != inv.id)
+                   + tuple(point for point in selected.points if point.inverter_id == inv.id),
+            model_status={**{unquote(key): value for key, value in diagnostic_status.items()}, **inverter_status},
+            inverter_status=inverter_status, diagnostic_status=diagnostic_status)
+        evidence = {"schema": 1, "enabled": True, "inverter_id": inv.id,
+            "model": MTG_MODEL, "model_source_sha256": MTG_MODEL_SOURCE_SHA256, "fit_last_local_day": MTG_FIT_END,
+            "issued_at": now, "active_phase": phase, "learning_phase": learning_phase,
+            "raw_fallback_since": fallback_since, "raw_ghi_fallback_used_for_mtg": False,
+            "output_raw_control_learning": "continues_with_existing_gates",
+            "profile_selection": "persistent_output_mtg_table_own_release_policy",
+            "configuration": {**self._mtg_options, "scope": "single_dc_output_shade_learning"},
+            "storage_status": self._mtg_storage_status,
+            "policy": {"satellite_max_age_seconds": MAX_SATELLITE_AGE.total_seconds(),
+                       "raw_learning_fallback_seconds": MAX_RAW_FALLBACK.total_seconds()},
+            "residuals": "disabled_for_candidate_stage", "power_nowcast": "disabled_for_candidate_stage",
+            "comparison_scope": "same_weather_and_environment_no_residuals_no_power_nowcast",
+            "power_entity_id": self._mtg_options["power_entity_id"],
+            "irradiance": corrected["irradiance"], "arms": arms,
+            "raw_history_scope": "original_RAW_only_not_candidate_features",
+            "legacy_replay_scope": "raw_result_and_original_RAW_checkpoint_only",
+            "raw_result": json_value(raw_result)}
+        return published, raw_table, mtg_table, fallback_since, evidence
+
     async def _async_update_report_policy(self, now):
         """Optional once/day executor work; failures preserve full raw diagnostics."""
         policy = self.export.report_policy
@@ -1456,9 +1640,16 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             raise UpdateFailed(str(err)) from err
         if self._closing:
             raise UpdateFailed("Coordinator is closed")
+        mtg_satellite = MTGSnapshot("disabled")
+        if self._mtg_enabled:
+            mtg_satellite = await self.hass.async_add_executor_job(
+                read_mtg_handoff, self.hass.config.path(self._mtg_options["satellite_path"]), self.site, datetime.now(UTC))
+        if self._closing:
+            raise UpdateFailed("Coordinator is closed")
         now = datetime.now(UTC)
         self._prune(now)
         observations = self._observations(now)
+        mtg_input = self._mtg_stage_input(now) if self._mtg_enabled else None
         raw_state_snapshot = self._raw_state_snapshot(now) if self.export.enabled else None
         observation_sources = []
         if self.export.enabled and self.site.power_nowcast_window_minutes:
@@ -1471,6 +1662,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         archive, intervals = deepcopy(self.archive), deepcopy(self.intervals)
         shading = self.shading.copy()
         shade_inputs = {inv_id: dict(values) for inv_id, values in self._shade_inputs.items()}
+        mtg_raw_table, mtg_table = self._mtg_raw_shading.copy(), self._mtg_shading.copy()
+        mtg_fallback_since = self._mtg_fallback_since
         history_revision = self._history_revision
         receipt_ids = getattr(self.client, "receipt_ids", {})
         weather_receipt_ids = dict(receipt_ids) if isinstance(receipt_ids, dict) else {}
@@ -1624,7 +1817,10 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                                    "counter_pending_wait_seconds": COUNTER_PENDING_WAIT_SECONDS,
                                    "measurement_contract": MEASUREMENT_CONTRACT,
                                    "max_internal_gap_seconds": MAX_MEASUREMENT_SINGLE_GAP_SECONDS,
-                                   "max_internal_gap_seconds_per_target_hour": MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR,
+                                    "max_internal_gap_seconds_per_target_hour": MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR,
+                                    "max_partial_support_gap_seconds": MAX_PARTIAL_MEASUREMENT_GAP_SECONDS,
+                                    "partial_support_requires_native_whole_pieces": True,
+                                    "partial_support_does_not_assert_continuity": True,
                                    "endpoint_window_min_seconds": 3600,
                                    "endpoint_window_max_seconds": 4500,
                                    "gap_energy_and_duration_filled": False,
@@ -1654,6 +1850,21 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 bias_status = {"policy": "early-bias-shadow-v1", "operational_use": False,
                                "fit_error": type(err).__name__, "learning": {}}
                 _LOGGER.warning("Bias shadow failed: %s", type(err).__name__)
+            raw_result = result
+            mtg_state = None
+            if self._mtg_enabled:
+                mtg_started = perf_counter()
+                mtg_state = self._calculate_mtg(forecasts, now, observations, shading, raw_result,
+                    mtg_input, mtg_satellite, mtg_raw_table, mtg_table, mtg_fallback_since)
+                resources["mtg_shade_seconds"] = max(0.0, perf_counter() - mtg_started)
+                resources["forecast_seconds"] += resources["mtg_shade_seconds"]
+                result = mtg_state[0]
+                status[self._mtg_options["inverter_id"]]["mtg_shade"] = json_value({
+                    key: value for key, value in mtg_state[4].items() if key not in ("arms", "raw_result")})
+                # Complete separate OUTPUT-window diagnostics are intentionally
+                # in the ordinary unrecorded learning attribute, not RAW state.
+                status[self._mtg_options["inverter_id"]]["mtg_shade"]["windows"] = {
+                    name: arm["windows"] for name, arm in mtg_state[4]["arms"].items()}
             events = []
             if self.export.enabled:
                 try:
@@ -1670,6 +1881,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                         "weather_receipt_ids": weather_receipt_ids, "weather_errors": weather_errors,
                         "observations": json_value(observations), "input_quality": input_quality,
                         "result": json_value(result), "shade_learning": shade_learning,
+                        **({"mtg_shade": mtg_state[4]} if mtg_state is not None else {}),
                         "early_bias_shadow": {"status": bias_status, "points": json_value(candidate_points)},
                         "individual_model_physics": individual_model_physics,
                     }, {"history_revision": history_revision, "fit_as_of": export_fit_as_of,
@@ -1679,11 +1891,13 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 except Exception as err:
                     events = [("export_failure", json.dumps({"error_type": type(err).__name__}), now, None)]
             return (result, status, shading, learner, fit_signature, snapshot, resources,
-                    bias, bias_signature, bias_status, tuple(candidate_points), events, export_fit_samples, export_fit_as_of)
+                    bias, bias_signature, bias_status, tuple(candidate_points), events, export_fit_samples, export_fit_as_of,
+                    raw_result, mtg_state)
 
         try:
             (result, status, shading, learner, fit_signature, snapshot, resources,
-             bias, bias_signature, bias_status, candidate_points, export_events, export_fit_samples, export_fit_as_of) = await self.hass.async_add_executor_job(calculate)
+             bias, bias_signature, bias_status, candidate_points, export_events, export_fit_samples, export_fit_as_of,
+             raw_result, mtg_state) = await self.hass.async_add_executor_job(calculate)
         except Exception:
             if not self._closing:
                 self._capture_comparison(None, received_at=datetime.now(UTC))
@@ -1694,7 +1908,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         # Its private worker result must satisfy actual return-time cutoffs and
         # any retention changes received from meters while it was calculating.
         try:
-            selected_archive, available_at = await self._async_selected_archive(result)
+            selected_archive, available_at = await self._async_selected_archive(raw_result)
         except Exception:
             if not self._closing:
                 self._capture_comparison(None, received_at=datetime.now(UTC))
@@ -1708,6 +1922,12 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         self.shading = shading
         self.engine.shading = shading
         self.learner_status = status
+        if mtg_state is not None:
+            self._mtg_raw_shading, self._mtg_shading = mtg_state[1:3]
+            self._mtg_fallback_since = mtg_state[3]
+            self.mtg_shade_status = json_value({key: value for key, value in mtg_state[4].items()
+                                               if key not in ("arms", "raw_result")})
+            self._schedule_mtg_save()
         if self.site.irradiance_entity_id:
             diagnostics = result.model_status if result.diagnostic_status is None else result.diagnostic_status
             self.input_quality["irradiance_nowcast"] = diagnostics.get("irradiance", "ignored:no_observation")
@@ -1970,5 +2190,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 failed(error)
             finally:
                 self._comparison_persistence_active = False
+        if self._mtg_persistence_active:
+            self._mtg_persistence_active = False
+            await finish(lambda: self._mtg_store.async_save(self._stored_mtg()))
         if first_error is not None:
             raise first_error

@@ -272,6 +272,12 @@ def replay_forecast(event: dict, events: list[dict], *, as_of: datetime | None =
         raise ValueError("expected a forecast_issued event")
     event = hydrate_forecast(event, events)
     payload = event["payload"]
+    if "mtg_shade" in payload:
+        # Its checkpoint deliberately remains the uncontaminated legacy RAW
+        # state, whereas result is the active separate MTG forecast. Comparing
+        # those as if they were one baseline would certify the wrong policy.
+        raise ValueError("MTG forecast replay is not supported by the legacy replay path; "
+                         "use the frozen MTG comparison arms for monitoring")
     if as_of is not None and timestamp(event["received_at"]) > utc_time(as_of):
         raise ValueError("forecast was not archived at requested as-of cutoff")
     if timestamp(payload["issued_at"]) > timestamp(event["received_at"]):
