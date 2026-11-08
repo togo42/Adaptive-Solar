@@ -138,6 +138,16 @@ Ein Cutoff 18:00:00 kann einen erst um 18:07:12 archivierten Capture nicht nutze
 Ein vorab festgelegter späterer gemeinsamer Cutoff muss diese tatsächliche
 Verfügbarkeit berücksichtigen.
 
+`input.as_of` gilt auch beim Laden von `--comparison-archive`, nicht nur für
+Istwertrevisionen und die spätere Issue-Auswahl. Der bestehende strikte Loader
+weist **das gesamte Archiv** zurück, wenn ein Capture erst nach diesem Stichtag
+empfangen wurde. Spätere Snapshots werden nicht automatisch herausgefiltert:
+Für eine historische Auswertung muss der explizite Archivbestand insgesamt zum
+Stichtag passen. Bei dieser Ablehnung bleiben die Eingaben und eine vorhandene
+erfolgreiche Berichtsdatei unverändert. Für zulässige Archive begrenzt die native
+Issue-Auswahl weiterhin jede Quelle auf den gemeinsamen Cutoff und `as_of`;
+das Loadergate ersetzt oder lockert diese zweite Verfügbarkeitsprüfung nicht.
+
 ```bash
 .venv/bin/python scripts/evaluate.py data/schedule.json \
     --comparison-archive data/private-history-export.json \

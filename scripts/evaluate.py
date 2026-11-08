@@ -160,7 +160,7 @@ def main():
             raise ValueError("input requires forecasts, --captures or --comparison-archive")
         if args.comparison_archive:
             captured = json.loads(args.comparison_archive.read_text(encoding="utf-8"))
-            forecasts.extend(forecast_records_from_comparison_archive(captured, windows))
+            forecasts.extend(forecast_records_from_comparison_archive(captured, windows, as_of=as_of))
         actuals = [ActualRecord.from_dict(row) for row in payload.get("actuals", [])]
         if args.actual_captures:
             with args.actual_captures.open(encoding="utf-8") as archive:

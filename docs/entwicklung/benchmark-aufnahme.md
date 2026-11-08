@@ -48,13 +48,18 @@ nicht verschoben, geteilt oder ergänzt.
 
 ## 2. Private Zuordnung erstellen
 
-`data/benchmark-map.json`, ausschließlich fiktive Platzhalter:
+`data/benchmark-map.json`, ausschließlich fiktive Platzhalter. `roof` steht in
+diesem Beispiel für die gleiche Summe zweier **unabhängiger AC-Ausgänge** in
+allen drei Quellen, nicht für Arrays vor einer noch gemeinsam anzuwendenden
+Wechselrichter- oder Reglergrenze:
 
 ```json
 {"mappings":[
   {"inverter_id":"roof","source":"adaptive","quality_entity_id":"sensor.PRIVATE_adaptive_roof_quality"},
   {"inverter_id":"roof","source":"helios","reference_entry_ids":["PRIVATE_HELIOS_ROOF_ENTRY"]},
-  {"inverter_id":"roof","source":"open_meteo","reference_entry_ids":["PRIVATE_OPEN_METEO_EAST","PRIVATE_OPEN_METEO_WEST"]}
+  {"inverter_id":"roof","source":"open_meteo","reference_entry_ids":["PRIVATE_OPEN_METEO_EAST","PRIVATE_OPEN_METEO_WEST"],
+   "hourly_aggregation":"independent_outputs","measurement_boundary":"ac_inverter_output",
+   "measurement_boundary_evidence":"PRIVATE_VERIFIED_INDEPENDENT_OUTPUTS_AND_SCOPE_REFERENCE"}
 ]}
 ```
 
@@ -69,6 +74,48 @@ Je Gruppe genau eine alternative Auswahl; keine ID mehrfach zuordnen:
 | `wh_period_15m_entities` | Originale Viertelstunden-Wh gemeinsamer DC-Arrays; `output_cap_w` und `measurement_boundary="dc_charge_controller_output"` erforderlich. |
 
 Summen benötigen vollständige identische Raster; fehlende Beiträge ergeben keine Teilsumme. Gerundete Helios-Leistungspunkte werden nicht als Original-Wh integriert.
+
+### Topologie von Stundenbeiträgen ausdrücklich erklären
+
+Bei mehr als einer `entry_ids`-/`reference_entry_ids`-Quelle oder mehr als
+einer Arraygruppe in `wh_period_entities` sind drei Angaben zwingend:
+`hourly_aggregation`, eine kanonische `measurement_boundary` und eine nichtleere
+`measurement_boundary_evidence` als private Provenienzreferenz. Die bestehende
+physische Vergleichsgrenze muss über sämtliche Quellen identisch bleiben.
+`hourly_aggregation` erlaubt genau:
+
+| Wert | Erklärung des Betreibers |
+| --- | --- |
+| `independent_outputs` | Die Beiträge stammen von unabhängigen Ausgangsstufen; deren native Ausgangsenergien werden summiert, ohne noch ausstehende gemeinsame Kappe. |
+| `shared_output_prelimited` | **Die Summe** wurde bereits auf ihrer ursprünglichen zeitlichen Stützung gemeinsam ausgangsbegrenzt. Einzelkappen je Array genügen dafür nicht. |
+
+Diese Angaben sind **Deklarationen mit einer Belegreferenz, keine automatische
+Quellenzertifizierung**. Der Collector prüft weder die externe Evidenz noch die
+Topologie der Installation und verändert die Original-Wh nicht. Eine blind
+übernommene Erklärung macht einen ungeprüften Vergleich nicht gültig. Aus einem
+Stundenmittel lässt sich keine fehlende gemeinsame Unterstundenbegrenzung
+rekonstruieren; es gibt weder einen Stundenclip noch einen dritten Wert für
+„noch gemeinsam zu begrenzen“. Für einen gemeinsamen DC-Regler den folgenden
+nativen Viertelstundenpfad verwenden; fehlt dessen Originalauflösung, bleibt
+diese gemeinsame Ausgangsreferenz unqualifiziert.
+
+**Migration:** Alte Multi-Stunden-Mappings ohne diese drei Angaben werden jetzt
+mit `CaptureError` abgelehnt. Nach Prüfung der tatsächlichen Ausgangstopologie
+die passende Erklärung und ihre private Belegreferenz ausdrücklich ergänzen;
+keine automatische oder produktive Zuordnungsänderung. Unbekannte Feldwerte,
+fehlende Grenze und leere Evidenz werden ebenfalls abgewiesen, auch bei direktem
+Aufruf der drei Builder-APIs. Ein solcher Konfigurationsfehler bricht die
+Aufnahme ab: kein Append, keine Nullenergie und kein erfundener Fehlerreceipt.
+Echte Quellausfälle unter einem gültigen Mapping bleiben dagegen negative
+Captures mit ihrem wirklichen Empfang, ohne Ersatz durch einen älteren Erfolg.
+
+Ein einzelnes bereits aggregiertes Entry benötigt das neue Feld nicht. Auch
+mehrere Tagesentitäten **innerhalb derselben** `wh_period_entities`-Arraygruppe
+sind nur Dayunion, keine Multi-Ausgangssumme. Wenn angegeben, gilt für das Feld
+auch im Single-Fall dieselbe Werteliste. Bei `quality_entity_id` und dem nativen
+Viertelstundenpfad ist `hourly_aggregation` kein gültiges Mappingfeld; deren
+bisherige Verträge bleiben unverändert. Rohoriginale und Empfangszeiten bleiben
+bei beiden Stunden-Deklarationen identisch erhalten.
 
 ### Gemeinsame DC-Begrenzung
 

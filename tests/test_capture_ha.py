@@ -24,10 +24,14 @@ capture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capture)
 T = datetime(2026, 10, 25, 0, tzinfo=timezone.utc)
 TOKEN = "TEST_SECRET_NEVER_PERSIST_THIS"
+INDEPENDENT_HOURLY = {"hourly_aggregation": "independent_outputs",
+                      "measurement_boundary": "ac_inverter_output",
+                      "measurement_boundary_evidence": "synthetic-independent-output-configuration-v1"}
 
 
 def mapping(entries=("first", "second")):
-    return capture.parse_mapping({"mappings": [{"inverter_id": "roof", "source": "helios", "entry_ids": list(entries)}]})
+    return capture.parse_mapping({"mappings": [{"inverter_id": "roof", "source": "helios", "entry_ids": list(entries),
+        **(INDEPENDENT_HOURLY if len(entries) > 1 else {})}]})
 
 
 def snapshot(values=None):
@@ -135,7 +139,7 @@ def test_repeated_dst_hour_is_two_real_utc_intervals():
 
 @pytest.mark.parametrize("rows", [
     [{"inverter_id": "roof", "source": "unknown", "entry_ids": ["a"]}],
-    [{"inverter_id": "roof", "source": "helios", "entry_ids": ["a", "a"]}],
+    [{"inverter_id": "roof", "source": "helios", "entry_ids": ["a", "a"], **INDEPENDENT_HOURLY}],
     [{"inverter_id": "a", "source": "helios", "entry_ids": ["shared"]}, {"inverter_id": "b", "source": "helios", "entry_ids": ["shared"]}],
     [{"inverter_id": "roof", "source": "helios", "quality_entity_id": "sensor.quality"}],
     [{"inverter_id": "roof", "source": "adaptive", "entry_ids": ["a"], "quality_entity_id": "sensor.quality"}],
@@ -421,6 +425,7 @@ def wh_state(entity, hours, state="100"):
 
 def om_mapping():
     return capture.parse_mapping({"mappings": [{"inverter_id": "roof", "source": "open_meteo",
+        **INDEPENDENT_HOURLY,
         "wh_period_entities": [["sensor.east_today", "sensor.east_tomorrow"], ["sensor.west_today", "sensor.west_tomorrow"]]}]})
 
 
@@ -462,7 +467,7 @@ def test_open_meteo_missing_contribution_never_becomes_partial_array_total(probl
 
 def reference_mapping():
     return capture.parse_mapping({"mappings": [{"inverter_id": "roof", "source": "helios",
-                                               "reference_entry_ids": ["first", "second"]}]})
+                                               "reference_entry_ids": ["first", "second"], **INDEPENDENT_HOURLY}]})
 
 
 def bridge_response(wh=None, domain="helios_forecast", status="available"):
@@ -517,7 +522,7 @@ async def test_collector_calls_only_fixed_readonly_bridge_and_preserves_missing_
 ])
 def test_new_selectors_reject_duplicates_and_oversized_requests(selector):
     with pytest.raises(capture.CaptureError):
-        capture.parse_mapping({"mappings": [{"source": "open_meteo", "inverter_id": "roof", **selector}]})
+        capture.parse_mapping({"mappings": [{"source": "open_meteo", "inverter_id": "roof", **INDEPENDENT_HOURLY, **selector}]})
 
 
 def dc_mapping(**overrides):
@@ -654,7 +659,7 @@ def test_cutoff_preflight_requires_declared_boundary_evidence_and_timing_only():
     assert ready["availability"] == "not_probed" and ready["scheduler_changed"] is False
     late = capture.cutoff_preflight(T, now=T, mappings=dc_mapping())
     assert not late["timing_ready"] and not late["forecast_capture_ready"]
-    legacy = capture.cutoff_preflight(T, now=T - timedelta(minutes=1), mappings=mapping())
+    legacy = capture.cutoff_preflight(T, now=T - timedelta(minutes=1), mappings=mapping(("first",)))
     assert legacy["timing_ready"] and not legacy["forecast_capture_ready"]
 
 
@@ -747,3 +752,170 @@ def test_real_cli_preflight_needs_no_credentials_and_never_appends(tmp_path):
     assert run.returncode == 0, run.stderr
     assert json.loads(run.stdout)["forecast_capture_ready"]
     assert not output.exists()
+
+
+def hourly_mapping_row(selector, **changes):
+    return {"inverter_id": "roof", "source": "open_meteo",
+            selector: [["sensor.a"], ["sensor.b"]] if selector == "wh_period_entities" else ["a", "b"],
+            "hourly_aggregation": "independent_outputs", "measurement_boundary": "ac_inverter_output",
+            "measurement_boundary_evidence": "synthetic-independent-output-configuration-v1", **changes}
+
+
+def direct_hourly_groups(selector, row, response="available"):
+    """Exercise each public builder without parse_mapping as a safety net."""
+    values = {"a": {"wh_hours": {T.isoformat(): 1600}}, "b": {"wh_hours": {T.isoformat(): 1600}}}
+    if selector == "entry_ids":
+        if response != "available":
+            values = None if response == "null" else {}
+        result = capture.build_capture(values, (row,), T)
+        return result["groups"], result["snapshots"]
+    if selector == "reference_entry_ids":
+        result = {key: {"domain": "open_meteo_solar_forecast", "status": "available", "forecast": value,
+                        "retrieved_at": T.isoformat()} for key, value in values.items()}
+        if response != "available":
+            result = None if response == "null" else {}
+        return capture.reference_groups(result, (row,), T)
+    states = [wh_state("sensor." + key, value["wh_hours"]) for key, value in values.items()]
+    if response != "available":
+        states = None if response == "null" else []
+    return capture.native_wh_state_groups(states, (row,), T)
+
+
+HOURLY_SELECTORS = ("entry_ids", "reference_entry_ids", "wh_period_entities")
+
+
+@pytest.mark.parametrize("selector", HOURLY_SELECTORS)
+@pytest.mark.parametrize("api", ["mapping", "direct"])
+@pytest.mark.parametrize("problem", [
+    "no_topology", "no_boundary", "no_evidence", "blank_evidence", "null_evidence", "typed_evidence",
+    "unknown_boundary", "typed_boundary", "unknown_topology", "needs_shared_cap", "null_topology",
+    "bool_topology", "list_topology", "blank_topology",
+])
+def test_multi_hourly_aggregation_requires_explicit_topology_and_boundary_provenance(selector, api, problem):
+    row = hourly_mapping_row(selector)
+    missing = {"no_topology": "hourly_aggregation", "no_boundary": "measurement_boundary",
+               "no_evidence": "measurement_boundary_evidence"}
+    changes = {"blank_evidence": ("measurement_boundary_evidence", " \t"),
+               "null_evidence": ("measurement_boundary_evidence", None),
+               "typed_evidence": ("measurement_boundary_evidence", []),
+               "unknown_boundary": ("measurement_boundary", "pv_input"),
+               "typed_boundary": ("measurement_boundary", []),
+               "unknown_topology": ("hourly_aggregation", "unknown"),
+               "needs_shared_cap": ("hourly_aggregation", "shared_output_requires_cap"),
+               "null_topology": ("hourly_aggregation", None),
+               "bool_topology": ("hourly_aggregation", True),
+               "list_topology": ("hourly_aggregation", []),
+               "blank_topology": ("hourly_aggregation", " ")}
+    if problem in missing:
+        del row[missing[problem]]
+    else:
+        key, value = changes[problem]
+        row[key] = value
+    before = deepcopy(row)
+    with pytest.raises(capture.CaptureError):
+        if api == "mapping":
+            capture.parse_mapping({"mappings": [row]})
+        else:
+            direct_hourly_groups(selector, row)
+    assert row == before
+
+
+@pytest.mark.parametrize("selector", HOURLY_SELECTORS)
+@pytest.mark.parametrize("topology", ["independent_outputs", "shared_output_prelimited"])
+def test_declared_hourly_topology_preserves_original_sums_metadata_and_receipts(selector, topology):
+    row = hourly_mapping_row(selector, hourly_aggregation=topology)
+    before = deepcopy(row)
+    mappings = capture.parse_mapping({"mappings": [row]})
+    groups, snapshots = direct_hourly_groups(selector, mappings[0])
+    direct, direct_snapshots = direct_hourly_groups(selector, row)
+    assert groups == direct and snapshots == direct_snapshots
+    group, = groups
+    assert group["status"] == "available"
+    assert group["hourly_aggregation"] == topology
+    assert group["measurement_boundary"] == row["measurement_boundary"]
+    assert group["measurement_boundary_evidence"] == row["measurement_boundary_evidence"]
+    assert group["issued_at"] == group["retrieved_at"] == T.isoformat()
+    assert group["records"][0]["energy_wh"] == group["records"][0]["power_w"] == 3200
+    assert all(record["issued_at"] == record["retrieved_at"] == T.isoformat() for record in group["records"])
+    assert row == before
+    # Declaration does not normalize, certify or clip the original source values.
+    if selector == "entry_ids":
+        assert snapshots == {key: {"wh_hours": {T.isoformat(): 1600}} for key in ("a", "b")}
+    elif selector == "reference_entry_ids":
+        assert all(value["forecast"] == {"wh_hours": {T.isoformat(): 1600}} for value in snapshots.values())
+    else:
+        assert all(value["attributes"] == {"wh_period": {T.isoformat(): 1600}} for value in snapshots.values())
+
+
+@pytest.mark.parametrize("selector", HOURLY_SELECTORS)
+@pytest.mark.parametrize("response", ["missing", "null"])
+def test_ambiguous_hourly_mapping_cannot_hide_behind_an_unavailable_or_null_response(selector, response):
+    row = hourly_mapping_row(selector)
+    del row["hourly_aggregation"]
+    with pytest.raises(capture.CaptureError):
+        direct_hourly_groups(selector, row, response)
+
+
+@pytest.mark.parametrize("selector", HOURLY_SELECTORS)
+def test_single_hourly_aggregate_needs_no_topology_declaration(selector):
+    row = {"inverter_id": "roof", "source": "open_meteo",
+           selector: [["sensor.a"]] if selector == "wh_period_entities" else ["a"]}
+    mappings = capture.parse_mapping({"mappings": [row]})
+    groups, _ = direct_hourly_groups(selector, mappings[0])
+    assert groups[0]["status"] == "available" and groups[0]["records"][0]["energy_wh"] == 1600
+
+
+def test_single_array_day_union_is_not_multi_output_aggregation():
+    mappings = capture.parse_mapping({"mappings": [{"inverter_id": "roof", "source": "open_meteo",
+        "wh_period_entities": [["sensor.today", "sensor.tomorrow"]]}]})
+    states = [wh_state("sensor.today", {T.isoformat(): 100}),
+              wh_state("sensor.tomorrow", {(T + timedelta(days=1)).isoformat(): 200})]
+    before = deepcopy(states)
+    groups, _ = capture.native_wh_state_groups(states, mappings, T)
+    assert [record["energy_wh"] for record in groups[0]["records"]] == [100, 200]
+    assert states == before
+
+
+@pytest.mark.parametrize("row", [
+    {"inverter_id": "roof", "source": "adaptive", "quality_entity_id": "sensor.quality"},
+    {"inverter_id": "roof", "source": "open_meteo", "wh_period_15m_entities": [["sensor.a"]],
+     "output_cap_w": 2000, "measurement_boundary": "dc_charge_controller_output"},
+])
+def test_hourly_aggregation_field_is_not_a_new_contract_for_other_selectors(row):
+    with pytest.raises(capture.CaptureError):
+        capture.parse_mapping({"mappings": [{**row, "hourly_aggregation": "independent_outputs"}]})
+
+
+def test_ambiguous_hourly_configuration_aborts_before_acquisition_without_append(tmp_path, monkeypatch):
+    monkeypatch.setattr(capture, "ROOT", tmp_path)
+    private = tmp_path / "data"
+    private.mkdir()
+    config, output = private / "mapping.json", private / "capture.jsonl"
+    row = hourly_mapping_row("entry_ids")
+    del row["hourly_aggregation"]
+    config.write_text(json.dumps({"mappings": [row]}))
+    output.write_bytes(b'{"prior":"original-capture"}\n')
+    before = config.read_bytes(), output.read_bytes()
+    collector = AsyncMock(side_effect=AssertionError("must not start acquisition"))
+    monkeypatch.setattr(capture, "capture_forecasts", collector)
+    monkeypatch.setattr(sys, "argv", ["capture_ha", "--config", str(config), "--output", str(output)])
+    assert capture.main() == 2
+    collector.assert_not_called()
+    assert before == (config.read_bytes(), output.read_bytes())
+
+
+def test_hourly_shared_cap_cannot_be_inferred_from_hour_sums_or_fixed_by_hourly_clipping():
+    # Original 15-minute support: an hourly sum/clip yields 1600Wh, not 1000Wh.
+    states = [quarter_state(entity, [400, 400, 0, 0]) for entity in ("sensor.array_a", "sensor.array_b")]
+    before = deepcopy(states)
+    capped, _ = capture.native_dc_wh_state_groups(states, dc_mapping(), T)
+    assert capped[0]["records"][0]["energy_wh"] == 1000
+    assert min(sum([400, 400, 0, 0]) * 2, 2000) == 1600
+    row = {"inverter_id": "dc_group", "source": "open_meteo",
+           "wh_period_entities": [["sensor.array_a"], ["sensor.array_b"]],
+           "measurement_boundary": "dc_charge_controller_output",
+           "measurement_boundary_evidence": "synthetic-shared-controller-needs-native-cap"}
+    with pytest.raises(capture.CaptureError):
+        capture.native_wh_state_groups([wh_state(entity, {T.isoformat(): 800})
+            for entity in ("sensor.array_a", "sensor.array_b")], (row,), T)
+    assert states == before

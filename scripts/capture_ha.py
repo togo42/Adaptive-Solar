@@ -48,6 +48,8 @@ from scripts.replay_paths import validate_append_output  # noqa: E402
 
 SOURCES = {"adaptive", "helios", "open_meteo"}
 BOUNDARIES = {"ac_inverter_output", "dc_charge_controller_output", "mixed_output_generation_sum"}
+HOURLY_SELECTORS = ("entry_ids", "reference_entry_ids", "wh_period_entities")
+HOURLY_AGGREGATIONS = {"independent_outputs", "shared_output_prelimited"}
 
 
 def _finite(value) -> bool:
@@ -59,6 +61,35 @@ def _finite(value) -> bool:
 
 class CaptureError(ValueError):
     """A capture could not be completed safely; messages contain no credentials."""
+
+
+def _validate_hourly_aggregation(mapping: dict) -> None:
+    """Require declared sum topology, not a certificate or an inferred hourly cap."""
+    selectors = [key for key in HOURLY_SELECTORS if key in mapping]
+    if not selectors:
+        if "hourly_aggregation" in mapping:
+            raise CaptureError("Hourly aggregation requires an hourly forecast selector")
+        return
+    if len(selectors) != 1:
+        raise CaptureError("Hourly aggregation requires exactly one forecast selector")
+    selector = selectors[0]
+    contributions = mapping[selector]
+    if (not isinstance(contributions, list) or not contributions
+            or selector == "wh_period_entities" and any(not isinstance(array, list) or not array for array in contributions)):
+        raise CaptureError("Hourly aggregation requires nonempty contribution groups")
+    if "hourly_aggregation" in mapping and (
+            not isinstance(mapping["hourly_aggregation"], str) or mapping["hourly_aggregation"] not in HOURLY_AGGREGATIONS):
+        raise CaptureError("Unknown hourly aggregation declaration")
+    if "measurement_boundary" in mapping and (
+            not isinstance(mapping["measurement_boundary"], str) or mapping["measurement_boundary"] not in BOUNDARIES):
+        raise CaptureError("Hourly aggregation requires a canonical measurement boundary")
+    if "measurement_boundary_evidence" in mapping and (
+            "measurement_boundary" not in mapping or not isinstance(mapping["measurement_boundary_evidence"], str)
+            or not mapping["measurement_boundary_evidence"].strip()):
+        raise CaptureError("Hourly aggregation requires nonempty boundary provenance")
+    if len(contributions) > 1 and not {
+            "hourly_aggregation", "measurement_boundary", "measurement_boundary_evidence"} <= mapping.keys():
+        raise CaptureError("Multiple hourly contributions require aggregation, boundary and provenance declarations")
 
 
 def parse_mapping(payload: dict) -> tuple[dict, ...]:
@@ -73,8 +104,9 @@ def parse_mapping(payload: dict) -> tuple[dict, ...]:
                   ("entry_ids", "quality_entity_id", "wh_period_entities", "reference_entry_ids")]
         shapes.append({"inverter_id", "source", "wh_period_15m_entities", "output_cap_w"})
         if (not isinstance(row, dict)
-                or set(row) - {"measurement_boundary", "measurement_boundary_evidence"} not in shapes):
+                or set(row) - {"measurement_boundary", "measurement_boundary_evidence", "hourly_aggregation"} not in shapes):
             raise CaptureError("Each mapping requires inverter_id, source and exactly one forecast selector")
+        _validate_hourly_aggregation(row)
         if "measurement_boundary" in row and (not isinstance(row["measurement_boundary"], str)
                                                or row["measurement_boundary"] not in BOUNDARIES):
             raise CaptureError("Mapping requires a canonical measurement boundary")
@@ -179,6 +211,9 @@ def build_capture(result: dict, mappings: tuple[dict, ...], retrieved_at: dateti
     Provider omissions remain gaps. Complete identical hourly keys can include
     gaps, and no omitted night or intermediate hour is manufactured as zero.
     """
+    for mapping in mappings:
+        if "entry_ids" in mapping:
+            _validate_hourly_aggregation(mapping)
     if not isinstance(result, dict):
         raise CaptureError("Energy forecast result must be a mapping")
     retrieved_at = _utc(retrieved_at)
@@ -321,9 +356,10 @@ def native_wh_state_groups(states: list, mappings: tuple[dict, ...], retrieved_a
     stamp = _utc(retrieved_at).isoformat()
     groups, snapshots = [], {}
     for mapping in mappings:
-        arrays = mapping.get("wh_period_entities")
-        if arrays is None:
+        if "wh_period_entities" not in mapping:
             continue
+        _validate_hourly_aggregation(mapping)
+        arrays = mapping["wh_period_entities"]
         group = {**mapping, "issued_at": stamp, "retrieved_at": stamp, "status": "available", "records": []}
         contributions = []
         for entities in arrays:
@@ -499,9 +535,10 @@ def reference_groups(result, mappings: tuple[dict, ...], retrieved_at: datetime)
     stamp = _utc(retrieved_at).isoformat()
     domains = {"helios": "helios_forecast", "open_meteo": "open_meteo_solar_forecast"}
     for mapping in mappings:
-        ids = mapping.get("reference_entry_ids")
-        if ids is None:
+        if "reference_entry_ids" not in mapping:
             continue
+        _validate_hourly_aggregation(mapping)
+        ids = mapping["reference_entry_ids"]
         group = {**mapping, "issued_at": stamp, "retrieved_at": stamp,
                  "status": "available", "records": []}
         entries = {}
@@ -527,7 +564,9 @@ def reference_groups(result, mappings: tuple[dict, ...], retrieved_at: datetime)
             except (ValueError, TypeError, KeyError, OverflowError):
                 group["status"] = "invalid_entries"
         if group["status"] == "available":
-            native_map = ({"source": mapping["source"], "inverter_id": mapping["inverter_id"], "entry_ids": ids},)
+            native_map = ({**{key: mapping[key] for key in (
+                "source", "inverter_id", "hourly_aggregation", "measurement_boundary", "measurement_boundary_evidence")
+                if key in mapping}, "entry_ids": ids},)
             built = build_capture(entries, native_map, retrieved_at)["groups"][0]
             group.update({key: value for key, value in built.items() if key != "entry_ids"})
         groups.append(group)

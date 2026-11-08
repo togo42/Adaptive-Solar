@@ -355,6 +355,36 @@ async def test_optional_store_load_and_save_exceptions_do_not_abort_coordinator(
         await second.async_close()
 
 
+def test_evaluate_cli_rejects_whole_archive_after_asof_without_replacing_report(offline_process, tmp_path):
+    instance = archive()
+    capture(instance)
+    target = point()
+    later = NOW + timedelta(days=1)
+    capture(instance, later, points=[point(start=later + timedelta(hours=1), power=2000)])
+    source, schedule, output = (tmp_path / name for name in ("comparison.json", "schedule.json", "report.json"))
+    source.write_text(json.dumps(instance.to_dict()))
+    payload = {"as_of": target.end.isoformat(), "sources": ["adaptive"],
+        "windows": [{"cutoff": NOW.isoformat(), "start": target.start.isoformat(),
+                     "end": target.end.isoformat(), "inverter_id": "i"}],
+        "actuals": [{"start": target.start.isoformat(), "end": target.end.isoformat(),
+                     "inverter_id": "i", "power_w": 1000, "observed_at": target.end.isoformat()}]}
+    schedule.write_text(json.dumps(payload))
+    output.write_bytes(b'{"prior":"preserve-successful-report"}\n')
+    originals = source.read_bytes(), schedule.read_bytes(), output.read_bytes()
+    process = offline_process("evaluate.py", schedule, "--comparison-archive", source, "--output", output)
+    assert process.returncode != 0
+    assert "Invalid evaluation input" in process.stderr
+    assert originals == (source.read_bytes(), schedule.read_bytes(), output.read_bytes())
+    # A later declared as_of admits the entire archive; the unchanged issue
+    # cutoff still selects the earlier curve for the earlier target.
+    payload["as_of"] = (later + timedelta(hours=2)).isoformat()
+    schedule.write_text(json.dumps(payload))
+    process = offline_process("evaluate.py", schedule, "--comparison-archive", source, "--output", output)
+    assert process.returncode == 0, process.stderr
+    assert json.loads(output.read_text())["paired_intervals"] == 1
+    assert source.read_bytes() == originals[0]
+
+
 def test_evaluate_cli_reads_comparison_branch_and_preserves_input(offline_process, tmp_path):
     instance = archive()
     capture(instance)
