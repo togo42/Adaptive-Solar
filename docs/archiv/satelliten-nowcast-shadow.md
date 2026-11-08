@@ -166,6 +166,30 @@ Beide Eingänge werden vor dem Lesen und erneut vor Veröffentlichung gehasht;
 geänderte Dateien oder ein veränderter Live-Dateibestand brechen den Lauf ohne
 Bericht ab. Das verlangt einen für die Auswertung eingefrorenen Eingang,
 nicht eine Dateisystemsperre gegen beliebige gleichzeitige Manipulationen.
+
+Auch `--actual-captures` wird als begrenzter Rohsnapshot gelesen (höchstens
+256 MiB): JSONL-Parsing und `input_sha256.actual_captures` verwenden **dieselben
+Bytes**, einschließlich UTF-8, Leerraum und Zeilenenden. Vor Veröffentlichung
+müssen die aktuellen Dateibytes noch mit diesem Snapshot übereinstimmen.
+Anhängen oder Austausch gegen eine andere Revision bricht den Lauf ab, statt
+Scores der alten Revision mit dem Hash einer unbenutzten neuen zu versehen.
+Es gibt keinen automatischen Rückgriff auf eine günstigere alte Revision.
+Ein ausdrücklich neu gestarteter Lauf bewertet seine eigenen aktuellen
+Eingangsbytes; widersprüchliche Revisionen benötigen weiterhin eine explizite
+Archivauswahl. Qualitätsmasken, Prüf-/Empfangszeiten und Quellenreceipts werden
+dabei weder geändert noch zurückdatiert.
+
+Die CLI friert ihre Skript-, Komponenten- und Hilfsquellenpins **vor** dem
+Import der Vergleichs-/Normalisierungsimplementierung ein. Auch
+`comparison_software` wird vor der Eingabeauswertung an diesen Stand gebunden;
+`comparison_code_sha256` nennt die einzelnen Dateipins einschließlich Manifest.
+Die drei Studienparserdateien werden vor ihrem Import gebunden und danach
+erneut geprüft. Ein bereits über die CLI importierter Parser behält seine
+ersten Pins; zuvor anderweitig ungepinnt importierte Studienmodule verlangen
+einen frischen CLI-Prozess. Quelländerungen während Import oder Berechnung
+verhindern die Veröffentlichung, statt neue Dateibytes als ausgeführten alten
+Code zu bescheinigen. Plan-/Sitehashes bleiben kanonische Hashes der geparsten
+Werte, Forecasteventhashes binden die validierten eingelesenen Envelopes.
 Der Befehl startet keine Sammlung und verdrahtet
 keinen Kandidaten mit der Integration.
 
@@ -312,9 +336,41 @@ Die Verhaltenstests für diese Abgrenzungen stehen in
 `rust/archive_probe/tests/test_projection.py`. Sie belegen Implementierungsregeln,
 keinen realen Prognosegewinn oder produktive Freigabe.
 
-Werkzeugnachprüfung am 08.11.2026: **446 bestandene Tests** einschließlich der
+Historische Werkzeugnachprüfung am 08.11.2026, vor dem IF-001-Nachtrag:
+**446 bestandene Tests** einschließlich der
 zugehörigen kontinuierlichen Qualitäts-, Beobachtungs- und Hosttests sowie
 **46 bestandene explizite native Differential-/Projektionsprüfungen**, jeweils
 ohne Skips. Das echte optionale Nativebackend war gesetzt; Ruff und
 Abhängigkeitsprüfung bestanden. Das ist eine fokussierte lokale Prüfung,
 keine neue externe Gesamtserienabnahme und kein produktiver HA-Laufzeitnachweis.
+
+## 7. Nachtrag IF-001: tatsächlich verwendete Ist- und Codebytes binden
+
+Der unabhängige integrierte Nachreview fand einen weiteren Revisionsfall:
+Das CLI konnte Istwerte A auswerten, nach einer Dateiersetzung aber den neu
+gelesenen Hash von B veröffentlichen. Der jetzt gemeinsame Rohsnapshot für
+Parsing und Hash sowie die abschließende Driftsperre beheben diesen Fehler.
+Die reine Grenzprüfung vor dem ursprünglichen Lesen war dafür nicht ausreichend.
+Die verwandten zuvor erst nach der Berechnung gebildeten Code-/Parserpins
+werden ebenfalls an ihren Importstand gebunden, nicht nachträglich umetikettiert.
+
+Die zusätzlichen Regressionen in `tests/test_satellite_nowcast.py` durchlaufen
+das echte CLI, den Originalreader, die Recorder-Normalisierung und die
+Scoreberechnung: stabile Bytes mit nichtkanonischem Leerraum/UTF-8/CRLF,
+Anhängen, atomarer Austausch A→B und exaktes Bytebudget. Ein ausdrücklich neu
+gestarteter Lauf mit B muss dessen andere Scores liefern; eine widersprüchliche
+angehängte Revision darf A nicht retten. Frische isolierte CLI-Prozesse prüfen
+zusätzlich unveränderte echte synthetische Studienimporte sowie Drift an
+Skript, Core, Normalisierungshelfer, Komponentenprovenienz und allen drei
+Parserdateien vor/nach Import und nach tatsächlicher Scorebildung.
+Das verändert bei stabilen Eingaben weder die zulässige Datenmenge noch
+Prognoseparameter oder Scores. Es ist ein Implementierungsnachweis, kein
+empirischer Gütevorteil, keine neue externe Serienabnahme und keine
+produktive Freigabe.
+
+Lokale IF-001-Nachprüfung: **243 Tests bestanden, null Skips**, einschließlich
+der **63** Satelliten-Shadowtests und bestehender Recorder-, Engine-, Evaluations-
+und Vergleichsarchivprüfungen. Der ursprüngliche integrierte IF-001-Gegentest
+besteht ebenfalls mit dem korrigierten CLI; seine alten negativen Originale
+bleiben erhalten. Ruff und Diffprüfung bestanden. Ein neuer unabhängiger
+Parent-/Integrationsreview und die gesamte neue externe Serie stehen noch aus.

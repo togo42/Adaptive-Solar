@@ -8,6 +8,9 @@ import hashlib
 import json
 from math import exp
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -535,3 +538,190 @@ def test_satellite_cli_binds_original_bytes_and_rejects_input_drift(tmp_path, si
     assert first["input_sha256"]["satellite"] == (hashlib.sha256(canonical_bytes(inventory)).hexdigest()
                                                   if source_kind == "live" else hashlib.sha256(raw).hexdigest())
     assert path.read_bytes() != raw
+
+
+def scored_cli_case(tmp_path):
+    """Real archive reader, Recorder normalization and scoring; synthetic data."""
+    from scripts.capture_actuals import normalize_capture
+    from tests.test_capture_actuals import capture, mask
+
+    site = SiteConfig(52, 13, "Europe/Berlin", (StringConfig("s", "roof", 5, 30, 180),),
+                      (InverterConfig("roof", 5),), irradiance_entity_id="sensor.synthetic")
+    evt = event(site, replace(original(), points=tuple(replace(p, inverter_id="roof") for p in original().points)))
+    evt["payload"]["observations"] = [json_value(Observation(T, "roof", ghi_w_m2=400))]
+    journal = ArchiveJournal(tmp_path / "journal")
+    journal.append("forecast_issued", evt["payload"], T)
+    store = ArchiveStore(tmp_path / "archive")
+    store.ingest_page("synthetic", journal.page())
+    study = tmp_path / "study/scripts"
+    study.mkdir(parents=True)
+    for name in cli.STUDY_FILES:
+        (study / name).write_text("# synthetic unused parser for neutral-fallback orchestration\n")
+    plan_path, site_path, satellite, actuals, output = (tmp_path / name for name in
+        ("plan.json", "site.json", "satellite.json", "actuals.jsonl", "report.json"))
+    frozen = {**plan(), "origins": [{"cutoff": T.isoformat(), "inverter_id": "roof"}]}
+    plan_path.write_text(json.dumps(frozen))
+    site_path.write_text(json.dumps(site.to_dict()))
+    satellite.write_text("{}")
+
+    def actual_line(value):
+        end, received = T + timedelta(hours=4), T + timedelta(days=1)
+        quality = mask(start=T, end=end)
+        quality["provenance"]["source"] = "Geprüfte Quelle\u2028mit Unicode"
+        normalized = normalize_capture(capture(start=T, end=end, value=value, received=received), quality,
+                                       normalized_at=received)
+        # Preserve noncanonical whitespace, CRLF and a literal Unicode line
+        # separator inside a JSON string; these are valid text-file JSONL bytes.
+        return b" " + json.dumps(normalized, ensure_ascii=False).encode("utf-8") + b"\r\n"
+
+    raw_a, raw_b = actual_line(1), actual_line(2)
+    actuals.write_bytes(raw_a)
+    args = [str(plan_path), "--site-json", str(site_path), "--forecast-originals", str(tmp_path / "archive/originals"),
+            "--source", "synthetic", "--study-checkout", str(study.parent), "--satellite-export", str(satellite),
+            "--actual-captures", str(actuals), "--output", str(output)]
+    return SimpleNamespace(site=site, args=args, actuals=actuals, raw_a=raw_a, raw_b=raw_b,
+                           output=output, study=study.parent, satellite=satellite)
+
+
+@pytest.mark.parametrize("change", ["stable", "append", "replace"])
+def test_cli_actual_hash_binds_exact_normalized_snapshot_and_rejects_drift(tmp_path, monkeypatch, geometry, change):
+    case = scored_cli_case(tmp_path)
+    monkeypatch.setattr(cli, "load_satellite", lambda *_: [])
+    real_compare, observed = cli.compare, []
+
+    def after_parse(*args):
+        assert args[-1] and all(record.power_w == 1000 for record in args[-1])
+        scored = real_compare(*args)
+        observed.append(scored)
+        if change == "append":
+            with case.actuals.open("ab") as stream:
+                stream.write(case.raw_b)
+        elif change == "replace":
+            replacement = tmp_path / "replacement.jsonl"
+            replacement.write_bytes(case.raw_b)
+            replacement.replace(case.actuals)
+        return scored
+
+    monkeypatch.setattr(cli, "compare", after_parse)
+    assert cli.main(case.args) == (0 if change == "stable" else 2)
+    # All branches went through real parsing, quality revision handling,
+    # original hydration and scoring on revision A; none scored a fake result.
+    paired = [row for row in observed[0]["tasks"] if row["metrics"]["baseline"]["count"]]
+    assert len(paired) == 3
+    assert all(row["metrics"]["baseline"]["energy_bias_kwh"] == pytest.approx(0) for row in paired)
+    if change == "stable":
+        report = json.loads(case.output.read_bytes())
+        assert report["tasks"] == observed[0]["tasks"] and report["strata"] == observed[0]["strata"]
+        assert report["input_sha256"]["actual_captures"] == hashlib.sha256(case.raw_a).hexdigest()
+        assert case.actuals.read_bytes() == case.raw_a
+    else:
+        assert not case.output.exists()
+        # Do not rescue favorable A after drift. B alone really has different
+        # scores; the contradictory appended archive needs explicit selection.
+        monkeypatch.setattr(cli, "compare", real_compare)
+        code = cli.main(case.args)
+        if change == "append":
+            assert code == 2 and not case.output.exists()
+        else:
+            assert code == 0
+            report = json.loads(case.output.read_bytes())
+            assert report["input_sha256"]["actual_captures"] == hashlib.sha256(case.raw_b).hexdigest()
+            paired_b = [row for row in report["tasks"] if row["metrics"]["baseline"]["count"]]
+            assert len(paired_b) == 3
+            assert all(row["metrics"]["baseline"]["energy_bias_kwh"] == pytest.approx(-1) for row in paired_b)
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_cli_actual_snapshot_read_is_bounded_before_normalization(tmp_path, monkeypatch, geometry, extra):
+    case = scored_cli_case(tmp_path)
+    monkeypatch.setattr(cli, "load_satellite", lambda *_: [])
+    monkeypatch.setattr(cli, "MAX_INPUT", len(case.raw_a) - extra)
+    original, calls = cli.actual_records_from_captures, []
+
+    def normalize(*args, **kwargs):
+        calls.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(cli, "actual_records_from_captures", normalize)
+    assert cli.main(case.args) == (2 if extra else 0)
+    assert calls == ([] if extra else [True])
+    assert case.output.exists() is not bool(extra)
+
+
+@pytest.mark.parametrize("change", ["stable", "script", "core", "helper", "component", *cli.STUDY_FILES,
+                                  "core_before_main", "parser_before_main", "parser_during_import"])
+def test_cli_code_pins_retain_used_bytes_and_reject_import_or_score_drift(tmp_path, change):
+    """A fresh real CLI imports real synthetic study modules, never HTTP/HA."""
+    case = scored_cli_case(tmp_path)
+    runtime = tmp_path / "runtime"
+    component = cli.ROOT / "custom_components/adaptive_solar"
+    for source in component.rglob("*"):
+        if source.is_file() and source.suffix in {".py", ".json"}:
+            target = runtime / "custom_components/adaptive_solar" / source.relative_to(component)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+    (runtime / "scripts").mkdir()
+    for name in ("compare_satellite_nowcast.py", "capture_actuals.py", "replay_paths.py"):
+        shutil.copyfile(cli.ROOT / "scripts" / name, runtime / "scripts" / name)
+    capture, reader = satellite_capture_fixture(case.site)
+    row = capture["satellite"][0]
+    normalized = {key: row[key] for key in ("intervals", "latest_complete_end", "lag_seconds", "error")}
+    raw = canonical_bytes(normalized)
+    row.update(raw_body_base64=base64.b64encode(raw).decode(), body_bytes=len(raw), body_sha256=hashlib.sha256(raw).hexdigest())
+    case.satellite.write_text(json.dumps({"full_original_satellite_due_captures": [
+        {"original_capture": capture, "capture_sha256": reader.digest(capture)}]}))
+    scripts = case.study / "scripts"
+    (scripts / "irradiance_common.py").write_text(
+        "import hashlib, json\n"
+        "def digest(value):\n    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()).hexdigest()\n"
+        "def validate_config(value):\n    return value\n")
+    (scripts / "collect_irradiance_sources.py").write_text(
+        f"FIELDS = {reader.FIELDS!r}\nENDPOINT = {reader.ENDPOINT!r}\n")
+    (scripts / "collect_irradiance_live.py").write_text(
+        "import json\nfrom scripts.irradiance_common import digest, validate_config\n"
+        "from scripts.collect_irradiance_sources import FIELDS, ENDPOINT\n"
+        f"SCHEMA = {reader.SCHEMA!r}\n"
+        "def normalize_satellite(raw, *args):\n    return json.loads(raw)\n")
+    if change == "parser_during_import":
+        with (scripts / "collect_irradiance_live.py").open("a") as stream:
+            stream.write("from pathlib import Path\np = Path(__file__)\np.write_bytes(p.read_bytes() + b'\\n# changed during import\\n')\n")
+    targets = {"script": runtime / "scripts/compare_satellite_nowcast.py",
+               "core": runtime / "custom_components/adaptive_solar/core/satellite_nowcast.py",
+               "helper": runtime / "scripts/capture_actuals.py",
+               "component": runtime / "custom_components/adaptive_solar/archive_export.py",
+               "core_before_main": runtime / "custom_components/adaptive_solar/core/satellite_nowcast.py",
+               **{name: scripts / name for name in cli.STUDY_FILES}}
+    target = targets.get(change, scripts / "collect_irradiance_live.py")
+    before = hashlib.sha256(target.read_bytes()).hexdigest()
+    code = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from scripts import compare_satellite_nowcast as cli
+change, target = sys.argv[2], Path(sys.argv[3])
+argv = json.loads(sys.argv[4])
+real = cli.compare
+def scored(*args):
+    result = real(*args)
+    assert sum(bool(t['metrics']['baseline']['count']) for t in result['tasks']) == 3
+    if change not in {'stable', 'core_before_main', 'parser_before_main', 'parser_during_import'}:
+        target.write_bytes(target.read_bytes() + b'\\n# changed after actual scoring\\n')
+    return result
+cli.compare = scored
+if change == 'core_before_main':
+    target.write_bytes(target.read_bytes() + b'\\n# changed after comparison module import\\n')
+if change == 'parser_before_main':
+    cli.study_reader(Path(argv[argv.index('--study-checkout') + 1]))
+    target.write_bytes(target.read_bytes() + b'\\n# changed after earlier parser import\\n')
+raise SystemExit(cli.main(argv))
+"""
+    run = subprocess.run([sys.executable, "-I", "-B", "-c", code, str(runtime), change, str(target), json.dumps(case.args)],
+                         capture_output=True, text=True, timeout=30)
+    assert run.returncode == (0 if change == "stable" else 2), run.stdout + run.stderr
+    assert case.output.exists() is (change == "stable")
+    if change == "stable":
+        report = json.loads(case.output.read_bytes())
+        assert report["script_sha256"] == hashlib.sha256((runtime / "scripts/compare_satellite_nowcast.py").read_bytes()).hexdigest()
+        assert report["study_parser_sha256"]["collect_irradiance_live.py"] == before
+        assert report["core_sha256"] == report["comparison_code_sha256"]["custom_components/adaptive_solar/core/satellite_nowcast.py"]
+        assert report["input_sha256"]["actual_captures"] == hashlib.sha256(case.raw_a).hexdigest()

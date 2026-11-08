@@ -15,6 +15,7 @@ from datetime import timedelta
 import gzip
 import hashlib
 import importlib
+from io import StringIO
 import json
 from math import sqrt
 from pathlib import Path
@@ -22,6 +23,26 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def local_code_pins():
+    component = ROOT / "custom_components/adaptive_solar"
+    paths = [*component.rglob("*.py"), component / "manifest.json",
+             ROOT / "scripts/capture_actuals.py", ROOT / "scripts/replay_paths.py", Path(__file__).resolve()]
+    return {path.relative_to(ROOT).as_posix(): file_sha256(path) for path in sorted(paths)}
+
+
+# Pin before importing the comparison/normalization implementation, not after
+# scoring. A reused CLI module retains its first import's pins across runs.
+IMPORTED_CODE_PINS = local_code_pins()
 
 from custom_components.adaptive_solar.archive_export import software_provenance  # noqa: E402
 from custom_components.adaptive_solar.core.archive import ArchiveStore, canonical_bytes  # noqa: E402
@@ -38,6 +59,20 @@ from scripts.replay_paths import validate_output  # noqa: E402
 
 PLAN_SCHEMA = "satellite-nowcast-shadow-plan-v1"
 MAX_INPUT = 256 * 1024 * 1024
+STUDY_FILES = ("collect_irradiance_live.py", "collect_irradiance_sources.py", "irradiance_common.py")
+_STUDY_IMPORT_PINS = {}
+
+
+def bounded_bytes(path):
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_INPUT + 1)
+    if len(raw) > MAX_INPUT:
+        raise ValueError("Input exceeds bounded byte budget")
+    return raw
+
+
+def study_code_pins(checkout):
+    return {name: file_sha256(checkout / "scripts" / name) for name in STUDY_FILES}
 
 
 def read_json(path):
@@ -77,11 +112,20 @@ def forecast_events(originals, source):
 def study_reader(checkout):
     """Import the EXISTING read-only parser, never copy/start another collector."""
     checkout = checkout.resolve()
+    pins = study_code_pins(checkout)
+    previous = _STUDY_IMPORT_PINS.get(checkout)
+    if previous is not None and previous != pins:
+        raise ValueError("Study code changed since its first import")
+    if previous is None and any("scripts." + name.removesuffix(".py") in sys.modules for name in STUDY_FILES):
+        raise ValueError("Previously unpinned study imports require a fresh CLI process")
     sys.dont_write_bytecode = True  # The study checkout is explicitly read-only.
     sys.path.append(str(checkout))
     module = importlib.import_module("scripts.collect_irradiance_live")
     if Path(module.__file__).resolve() != checkout / "scripts/collect_irradiance_live.py":
         raise ValueError("Unexpected study collector import location")
+    if study_code_pins(checkout) != pins:
+        raise ValueError("Study code changed during import")
+    _STUDY_IMPORT_PINS[checkout] = pins
     return module
 
 
@@ -279,16 +323,20 @@ def main(argv=None):
                 validate_output(args.output, directory, inputs)
         if args.output.exists():
             raise ValueError("Output must be new; existing evidence is never replaced")
+        if local_code_pins() != IMPORTED_CODE_PINS:
+            raise ValueError("Comparison code changed since import")
+        parser_pins = study_code_pins(args.study_checkout)
+        comparison_software = software_provenance()
         plan, site = read_json(args.plan), SiteConfig.from_dict(read_json(args.site_json))
         events = forecast_events(args.forecast_originals, args.source)
         satellite_files = satellite_input_files(args)
         attempts = load_satellite(args, site)
-        if args.actual_captures.stat().st_size > MAX_INPUT:
-            raise ValueError("Actual capture input exceeds byte budget")
-        with args.actual_captures.open(encoding="utf-8") as stream:
-            actual_captures = [json.loads(line) for line in stream]
-            actuals = [ActualRecord.from_dict(row) for row in actual_records_from_captures(
-                actual_captures, as_of=timestamp(plan["as_of"]))]
+        actual_raw = bounded_bytes(args.actual_captures)
+        # Match text-file universal newlines, including valid Unicode inside JSON
+        # strings. Parsing and the reported byte hash use this exact snapshot.
+        actual_captures = [json.loads(line) for line in StringIO(actual_raw.decode("utf-8"), newline=None)]
+        actuals = [ActualRecord.from_dict(row) for row in actual_records_from_captures(
+            actual_captures, as_of=timestamp(plan["as_of"]))]
         report = compare(plan, site, events, attempts, actuals)
         report["source"] = args.source
         report["input_inventory"] = {"forecast_events": len(events), "satellite_attempts": len(attempts),
@@ -303,20 +351,24 @@ def main(argv=None):
         report["input_sha256"] = {"plan": hashlib.sha256(canonical_bytes(plan)).hexdigest(),
                                   "site": hashlib.sha256(canonical_bytes(site.to_dict())).hexdigest(),
                                   "forecast_events": hashlib.sha256(canonical_bytes(events)).hexdigest(),
-                                  "actual_captures": hashlib.sha256(args.actual_captures.read_bytes()).hexdigest()}
-        report["script_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-        report["comparison_software"] = software_provenance()
-        report["core_sha256"] = hashlib.sha256((ROOT / "custom_components/adaptive_solar/core/satellite_nowcast.py").read_bytes()).hexdigest()
+                                  "actual_captures": hashlib.sha256(actual_raw).hexdigest()}
+        report["script_sha256"] = IMPORTED_CODE_PINS["scripts/compare_satellite_nowcast.py"]
+        report["comparison_software"] = comparison_software
+        report["comparison_code_sha256"] = dict(IMPORTED_CODE_PINS)
+        report["core_sha256"] = IMPORTED_CODE_PINS["custom_components/adaptive_solar/core/satellite_nowcast.py"]
         report["satellite_input_files"] = satellite_files
         report["input_sha256"]["satellite"] = (
             satellite_files[0]["sha256"] if args.satellite_export else
             hashlib.sha256(canonical_bytes(satellite_files)).hexdigest())
-        report["study_parser_sha256"] = {name: hashlib.sha256((args.study_checkout / "scripts" / name).read_bytes()).hexdigest()
-                                         for name in ("collect_irradiance_live.py", "collect_irradiance_sources.py",
-                                                      "irradiance_common.py")}
+        report["study_parser_sha256"] = parser_pins
         body = json.dumps(report, sort_keys=True, indent=2, allow_nan=False) + "\n"
         if satellite_input_files(args) != satellite_files:
             raise ValueError("Satellite original files changed during comparison")
+        if bounded_bytes(args.actual_captures) != actual_raw:
+            raise ValueError("Actual capture bytes changed during comparison")
+        if (local_code_pins() != IMPORTED_CODE_PINS or study_code_pins(args.study_checkout) != parser_pins
+                or _STUDY_IMPORT_PINS.get(args.study_checkout.resolve(), parser_pins) != parser_pins):
+            raise ValueError("Comparison or study code changed during comparison")
         args.output.parent.mkdir(parents=True, exist_ok=True)
         # Exclusive creation also closes the existing-output race; never replace.
         with args.output.open("x", encoding="utf-8") as stream:
