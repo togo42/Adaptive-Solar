@@ -9,6 +9,16 @@ und HACS benötigen weder Rust noch eine neue Abhängigkeit. Die
 [eingefrorenen Versuche](../entwicklung/performance-rust-projektion.md) und
 eine konkrete produktive Installation sind getrennte Nachweise.
 
+**Nachtrag nur im lokalen Build 0.2.25, nicht Release 0.2.24:** Das explizite
+Projektionsgate prüft historischen und aktuellen Fabrik-/Verbrauchervertrag
+getrennt. Die Runtime bindet die zugelassenen Paare aus `actual_quality.py` und
+`continuous_quality.py` an genau diese Differentialgates. Nicht qualifizierte
+Semantik trotz korrekter Datei-/Runtime-/Manifest-/Binärpins lädt die Erweiterung
+nicht und liest die Quelle mit dem originalen Pythoniterator
+(`unqualified_factory_contract`, null native Proofs). Das qualifiziert keinen
+neuen Hostumfang. Tatsächliche Integritätsabweichungen bleiben harte Fehler;
+historische Veröffentlichungs-/Installationsbelege gelten nur für ihre Bytes.
+
 ## Aktivierungsvertrag
 
 [`native_quality_backend.py`](../../scripts/native_quality_backend.py) bindet

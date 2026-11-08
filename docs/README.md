@@ -92,6 +92,7 @@ privaten Archivhost voraus; die Prognoseintegration benötigt diesen Host nicht.
 - [Archiv-Laufzeittelemetrie](entwicklung/archiv-laufzeittelemetrie.md): begrenzte Phasenbelege und getrennte Timeout-/Betriebssystemfehler für Archivjobs.
 - [Validierung](entwicklung/validierung.md): prospektiver Messplan und hashgebundener Reviewablauf.
 - [Fehlerfamilien prüfen](entwicklung/review-fehlerfamilien.md): gemeinsame Nachprüfung, Inventur der Schreibwege und Grenzen fokussierter Reviews.
+- [MTG-Reviewkorrekturen](entwicklung/mtg-review-korrekturen.md): bestätigte Fehler, native Gegenbeweise und erhaltene Verfügbarkeitsverträge des lokalen Builds 0.2.25; keine neue Serienabnahme.
 - [Grok-Befunde unabhängig geprüft](entwicklung/grok-befundpruefung-20261103.md): vollständige Zuordnung von 41 Meldungen zu 35 Themen mit Primärbelegen und Prüfgrenzen.
 - [Korrekturen der offenen Grok-Themen](entwicklung/grok-befundkorrekturen-20261103.md): Umsetzung der bestätigten und eingeschränkt bestätigten Teilprobleme mit Regressionen und Nachweisgrenzen.
 - [Vergleichsaufnahme](entwicklung/benchmark-aufnahme.md): Recorder-Istwerte und Referenzprognosen.

@@ -250,7 +250,15 @@ nativen Stückmitteln, gefrorene Fenster/Faktoren und Aufnahmeentscheidungen.
 Teilunterstützung heißt ausdrücklich `partial_support`, niemals vollständig.
 Kurze Lücken entfernen weder den übrigen Tag noch dessen andere Origins;
 Gewinne, Verluste und Gleichstände werden symmetrisch berichtet. Die primäre
-Supportmarkierung bleibt bei ≥92 % und höchstens 180 Sekunden Randverlust.
+Supportmarkierung verlangt mindestens 30 Minuten ursprüngliche Zieldauer,
+≥92 % Support, höchstens 180 Sekunden je Rand und maximal 288 Sekunden je
+innerer Einzellücke. Der gemeinsame Messindex entfernt erst später beobachtete
+Stücke vor der Auswahl; die bestehende Blockbildung erzwingt die Innenlückengrenze.
+`support_groups.complete`, `.primary` und `.partial` berichten getrennte Nenner,
+symmetrische Vergleiche und Energie-MAE/RMSE/Bias sowie dauergewichtete Fehler
+nativer Stückmittel. `complete` und `partial` zerlegen die gepaarten Aufgaben;
+`primary` überlappt beide und darf nicht dazuaddiert werden. Aufgaben sind
+gleichgewichtete deskriptive Expositionen, keine unabhängigen Zieltage.
 Dies ist eine native Ganzdelta-Diagnose, keine zusätzliche Quellenzertifizierung.
 
 Die zwei bedingten Offline-Morgenvergleiche sind ein praktischer Hinweis, keine
