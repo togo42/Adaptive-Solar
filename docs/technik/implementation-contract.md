@@ -116,7 +116,7 @@ Einzelbericht; 1–15 Minuten aktivieren begrenzte, zeitgewichtete normierte Res
 aus echten Originalberichten. Neue Berichte/Zeitunterstützung werden dafür nicht
 erfunden. Diese Parameter sind Kandidatenannahmen; [Details und Grenzen](physics-learning-options.md).
 
-Wetteradapter: ungültige/unvollständige Pflichtwerte bleiben Lücken. Die einzige numerische Nachtkorrektur normalisiert GHI/DNI/DHI gemeinsam aus [-1,0] W/m² zu 0, wenn mindestens einer negativ und die gesamte Stunde am Standort an 13 Fünfminutenstützen unter −6° Sonnenhöhe liegt. Ohne Standort, bei positiven Anteilen, Dämmerung, größeren Fehlern oder fehlenden/nichtendlichen Werten bleibt die Lücke. Rohwerte, Zeiten und Zähler stehen begrenzt in `weather_diagnostics`; Parser und SPA laufen beim Wetterabruf im Thread. [Vertrag](forecast-repairs.md). Open-Meteo-Strahlung am API-Zeitpunkt `t` gehört zu `[t-1h,t)`; Temperatur/Wind/Bewölkung sind Momentanwerte bei `t`. Zwei einzeln gültige, genau stündlich benachbarte Endpunkte ergeben eine lineare Mittelpunktnäherung, kein gemessenes Stundenmittel ([Zeitdefinition](https://open-meteo.com/en/docs#hourly-parameter-definition)). Fehlende Stützen werden nicht interpoliert. Cropping/Instant-Geometrieproxy behalten konstante Quellbedingungen; neue Grenzen erzeugen keine gemessene Substundenmeteo.
+Wetteradapter: ungültige/unvollständige Pflichtwerte bleiben Lücken. Die einzige numerische Nachtkorrektur normalisiert GHI/DNI/DHI gemeinsam aus [-1,0] W/m² zu 0, wenn mindestens einer negativ und die gesamte Stunde am Standort an 13 Fünfminutenstützen höchstens −6° Sonnenhöhe liegt. Bereits gültige endliche nichtnegative Strahlungstupel bleiben innerhalb der Providergrenzen unverändert, auch bei Tageslicht/Dämmerung. Nur sonst ungültige Tupel, die ohne Standort, bei Dämmerung, gemischt positiven/ungültigen Anteilen, größeren Fehlern oder fehlenden/nichtendlichen Werten nicht eng korrigierbar sind, bleiben Lücken. Rohwerte, Zeiten und Zähler stehen begrenzt in `weather_diagnostics`; Parser und SPA laufen beim Wetterabruf im Thread. [Vertrag](forecast-repairs.md). Open-Meteo-Strahlung am API-Zeitpunkt `t` gehört zu `[t-1h,t)`; Temperatur/Wind/Bewölkung sind Momentanwerte bei `t`. Zwei einzeln gültige, genau stündlich benachbarte Endpunkte ergeben eine lineare Mittelpunktnäherung, kein gemessenes Stundenmittel ([Zeitdefinition](https://open-meteo.com/en/docs#hourly-parameter-definition)). Fehlende Stützen werden nicht interpoliert. Cropping/Instant-Geometrieproxy behalten konstante Quellbedingungen; neue Grenzen erzeugen keine gemessene Substundenmeteo.
 
 Unterschiedliche Raster werden an vorhandenen Grenzen und Ausgabezeit geteilt. Je Intervall zählt nur die verfügbare Modellkohorte, ohne rückwirkende Abdeckung oder erfundene Tage. `best_match` kann andere Arme überlappen: keine behauptete Unabhängigkeit oder kalibrierte Ensemble-Unsicherheit. `PhysicsUnavailable` entfernt nur die betroffene Stufe/Modellzelle, erhält gültige Nachbarstufen und führt deren Kohorten, GHI-Regime und Instantreferenzen getrennt. Ohne gültige Berechnung bleibt eine Lücke; `inverter_id` ermöglicht selektive Stufenrechnung, unerwartete Programmierfehler propagieren.
 
@@ -151,8 +151,11 @@ von einer freigegebenen neutralen Schätzung unterscheidbar. Keine Rohbeobachtun
 oder Freigabehistorien; keine neuen Recorderreihen, da das gesamte `learning`
 weiter unaufgezeichnet bleibt. [Feldvertrag](schattenfenster-diagnose.md).
 
-Alle 14 bisherigen `BeamShadeTable`-Methoden bleiben AST-identisch; die neue
-lesende Methode ergänzt ausschließlich den Geschwisterblock im Lernstatus,
+Im historischen Releasevergleich 0.2.23 → 0.2.24 bleiben alle 14 bisherigen
+`BeamShadeTable`-Methoden AST-identisch. Neu sind die öffentliche lesende Methode
+`window_diagnostics()` und ihr privater Helfer `_window_status()`; nur nach
+Entfernen genau dieser beiden Methoden ist der Klassen-AST wieder identisch.
+Die neue öffentliche Sicht ergänzt ausschließlich den Geschwisterblock im Lernstatus,
 nicht die archivierten Schattenentscheidungen. Modell, Fit-Eingaben/-Signatur,
 Gates, Featurevertrag, Fingerprints und Storeschema bleiben unverändert;
 keine Historienresets und kein Umschreiben ursprünglicher Snapshots, Archive oder

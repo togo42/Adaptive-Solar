@@ -1,6 +1,8 @@
 # Satellitenzusatz als getrennten Nowcast-Shadow vergleichen
 
-Stand: 08.11.2026, separater Versuchshelfer auf Quellbasis 0.2.24.
+Stand: 09.11.2026, separater Versuchshelfer ursprünglich auf Quellbasis 0.2.24;
+Abschnitt 6 beschreibt ausdrücklich den lokalen, nicht veröffentlichten
+0.2.25-MTG-Monitornachtrag.
 **Kein historischer Gütevorteil nachgewiesen; keine produktive Aktivierung.**
 Der Helfer verändert weder ForecastEngine, HA-Optionen, Messquellen, Collector,
 Timer, Lernarchive noch die getrennte MTG-Schattenkorrektur. Er wird nicht vom
@@ -316,6 +318,15 @@ Beleg sind archivierte produktive GHI-Forecastkurven plus passende qualifizierte
 Istintervalle, nicht noch ein paralleler Satelliten-/HA-Collector.
 
 ## 6. Getrennte MTG-Monitordiagnose und Qualitätsgates
+
+**Nur lokaler Build 0.2.25:** Die folgende 288-Sekunden-Teilstützung gehört
+zum neuen MTG-Monitor, nicht zur veröffentlichten 0.2.24-Lernkontinuität.
+0.2.24 behält höchstens 1 Sekunde je Kontinuitätslücke und insgesamt 5 Sekunden
+je ursprünglicher Zielstunde, bei mindestens 92 % Support und höchstens
+180 Sekunden je Rand. 0.2.25-Endpunktfenster und Kontinuitätsbehauptungen behalten
+ebenfalls diese strengeren Grenzen; die zusätzliche Teilstützung unabhängiger
+nativer Ganzstücke behauptet keine lückenlose Phase. Ein 0.2.24-Archiv wird
+durch das neue Primaryflag nicht nachträglich als lernäquivalent qualifiziert.
 
 `scripts/monitor_mtg_shade.py` ist ein eigener lesender Dreiarmvergleich, kein
 Aufruf der Satellitenzusatzpolitik aus Abschnitt 2. Seine eingefrorenen Aufgaben

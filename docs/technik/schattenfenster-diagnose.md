@@ -155,8 +155,11 @@ Konfigurations-/Historien-/Schattenfingerprints und
 `status_for()`-Schnittstelle und die archivierten Schattenentscheidungen bleiben
 unverändert. Die neue Sicht wird ausschließlich als Geschwisterblock im
 Lernstatus aufgebaut, nicht in die archivierten Entscheidungsobjekte injiziert.
-Alle 14 bisherigen `BeamShadeTable`-Methoden bleiben AST-identisch; die neue
-Methode ergänzt nur diese lesende Projektion. Keine Änderung an Fit-Eingaben,
+Im Releasevergleich 0.2.23 → 0.2.24 bleiben alle 14 bisherigen
+`BeamShadeTable`-Methoden AST-identisch. Neu sind genau zwei Methoden: die
+öffentliche Projektion `window_diagnostics()` und ihr privater Helfer
+`_window_status()`. Nach Entfernen dieser beiden Methoden entspricht der
+Klassen-AST dem Vorgänger. Keine Änderung an Fit-Eingaben,
 Fit-Signatur, Freigabegates, Modellanwendung, Forecasts, Messintervallen oder
 Tagesstart-Snapshots gehört zum Releaseumfang.
 

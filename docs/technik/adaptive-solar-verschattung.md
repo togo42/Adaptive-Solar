@@ -247,7 +247,8 @@ Abschnitt PV-String. Kein Laufzeitcode.
 
 Historische Paketabnahme der ursprünglichen 0.2.12-Definition; die Freigabetests
 werden im lokalen Nachtrag zusätzlich um die aktuellen Zeit-/Tages-/Streuungsgates
-erweitert. Die fünfte Probe allein reicht dort nicht mehr.
+erweitert. Die historische Letztwert-Ersetzung innerhalb einer Viertelstunde ist
+ebenfalls überholt; aktuell bleibt deren erste qualifizierte Probe unverändert.
 
 **Priorität P0 · Aufwand S · Voraussetzung:** keine.
 
@@ -258,8 +259,8 @@ Home Assistant noch Wetterabruf.
 **Abnahme:**
 
 - Azimut 0° und 360° treffen dasselbe Fenster. Die Höhe 89,9° hat ein Fenster, negative Höhe und Höhe ab 90° keines.
-- Die fünfte verschiedene Viertelstunde gibt den Median frei. Vier bleiben bei Faktor 1.
-- Dieselbe Viertelstunde ersetzt den Faktor und zählt nicht als neue Stunde.
+- Fünf verschiedene UTC-Viertelstunden genügen nur zusammen mit den aktuellen Zeit-, Zweitages-, Streuungs- und Driftgates. Vier bleiben bei Faktor 1.
+- Dieselbe UTC-Viertelstunde behält ihre erste qualifizierte Probe. Ein späterer Bericht ändert weder Faktor, Beobachtungs-/Verfügbarkeitszeit, Freigabeereignisse noch Probenzahl.
 - Die 25. Viertelstunde verwirft die älteste. Der Median verwendet nur die gespeicherten Werte.
 - Faktoren außerhalb von 0 bis 1 werden vor dem Speichern begrenzt. Eine leere Tabelle lässt jede Abfrage bei 1.
 - Roundtrip der serialisierbaren Form stellt Fenster, Zeiten und Faktoren wieder her. Unbekannte oder beschädigte Inhalte laden als leere Tabelle, ohne eine Ausnahme in die Prognose zu werfen.

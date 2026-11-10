@@ -14,8 +14,12 @@ pvlib-SPA-Sonnenhöhe am Anlagenstandort an allen 13 Fünfminutenstützen einsch
 beider Intervallgrenzen höchstens −6° sein. Die drei Strahlungswerte werden dann
 zu 0. Das ist eine begrenzte numerische Nachtkorrektur, keine Lückeninterpolation.
 
-Ohne Standort, bei Dämmerung/Tageslicht, einem positiven Strahlungsanteil,
-größeren negativen Werten, `null`, NaN/Inf oder Bool bleibt die Stunde fehlend.
+Ein bereits gültiges endliches, nichtnegatives GHI/DNI/DHI-Tupel innerhalb der
+Providergrenzen bleibt unverändert gültig, auch bei Tageslicht oder Dämmerung.
+Die Engkorrektur betrifft nur sonst ungültige Strahlungstupel: Bei solchen
+Tupeln ohne Standort, bei Dämmerung/Tageslicht, einem positiven Anteil zusammen
+mit ungültigen Komponenten, größeren negativen Werten, `null`, NaN/Inf oder Bool
+bleibt die Stunde fehlend. Sie wird weder auf Null gesetzt noch anderweitig ergänzt.
 Temperatur, Wind, Bewölkung und benachbarte Zeitstützen müssen weiterhin gültig
 sein. Ohne vollständige Tagesabdeckung bleibt die Tagesenergie unverfügbar.
 Parser/Sonnenstandsberechnung laufen beim HA-Wetterabruf außerhalb des Eventloops.

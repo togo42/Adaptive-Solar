@@ -48,8 +48,11 @@ def test_quarter_hour_release_replacement_eviction_and_clipping():
     assert table.record("i", 185, 41, T0 - timedelta(days=1), .4, as_of=T0)
     assert table.filled_bins("i", as_of=T0) == 1
     assert table.transmittance("i", 182, 42, as_of=T0) == pytest.approx(.4)
-    # Same quarter replaces without increasing sample count.
-    table.record("i", 188, 44, T0 - timedelta(days=1) + timedelta(seconds=1), .4, as_of=T0)
+    # First qualified sample wins: a later different factor cannot rewrite any
+    # observation/receipt timestamp, release event or the sample count.
+    before = table.to_dict()
+    assert not table.record("i", 188, 44, T0 - timedelta(days=1) + timedelta(seconds=1), .9, as_of=T0)
+    assert table.to_dict() == before
     assert len(table.bin_samples("i", 182, 42, as_of=T0)) == 6
     ring = BeamShadeTable()
     for index, raw in enumerate((-.5, -.1, .5, 1.2, 2)):

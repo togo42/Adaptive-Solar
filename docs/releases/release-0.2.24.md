@@ -49,10 +49,12 @@ müssen vor öffentlicher Weitergabe geprüft werden.
 
 Alle **14 bisherigen `BeamShadeTable`-Methoden bleiben AST-identisch**, darunter
 `status_for()`, `to_dict()` und `from_dict()`. Die Erweiterung liegt ausschließlich
-als lesende Methode und Geschwistereintrag im Coordinator-Lernstatus vor; sie
+als öffentliche lesende Methode `window_diagnostics()` mit privatem Helfer
+`_window_status()` und Geschwistereintrag im Coordinator-Lernstatus vor; sie
 wird nicht in archivierte Schattenentscheidungen injiziert. Für den finalen
 Release wurde dieser Erhaltungsvertrag frisch abgeglichen: Nach Entfernen
-der beiden neuen Methoden entspricht der Schatten-AST dem Vorgänger; nach Entfernen
+genau der beiden neuen Methoden `window_diagnostics()` und `_window_status()`
+entspricht der Schatten-AST dem Vorgänger; nach Entfernen
 des einen Diagnoseeintrags gilt dasselbe für den Coordinator. Alle weiteren
 Komponentenoriginale außer der Manifestversion sind bytegleich zu 0.2.23.
 
