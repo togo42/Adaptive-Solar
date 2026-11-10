@@ -4,6 +4,8 @@ The exact baseline and experimental shade tables have separate state. No fitted
 residual rows are ever loaded into candidate arms. A session's recorded seed is
 explicitly preexisting, unverified history; ``empty`` relearns only the observed
 segment and does not turn it into a complete historical training archive.
+MTG exports retain this original RAW chain. Only their archived ``raw_result``
+can be compared with its checkpoint; published MTG curves are not replayed here.
 """
 from __future__ import annotations
 
@@ -365,6 +367,7 @@ def replay_shading_stream(stream, *, candidates=(), initial_state="recorded", se
     software_match = all(current.get(key) == first_payload["software"].get(key)
                          for key in ("source_sha256", "libraries", "export_schema"))
     count = 0
+    mtg_seen = False
     for sequence, (event, dependencies) in enumerate(chain(((first, first_dependencies),), stream), 1):
         count = sequence
         event = hydrate_forecast(event, dependencies)
@@ -373,6 +376,9 @@ def replay_shading_stream(stream, *, candidates=(), initial_state="recorded", se
         if as_of is not None and timestamp(event["received_at"]) > utc_time(as_of):
             raise ValueError("shade step was not archived at requested as-of cutoff")
         payload = event["payload"]
+        mtg = "mtg_shade" in payload
+        mtg_seen |= mtg
+        scope = {"curve_scope": "original_raw_checkpoint_only", "published_mtg_replay": "not_evaluated"} if mtg else {}
         learning = payload.get("shade_learning")
         if not isinstance(learning, dict):
             raise ValueError("missing shade-learning capture contract")
@@ -428,7 +434,8 @@ def replay_shading_stream(stream, *, candidates=(), initial_state="recorded", se
                                                             arm["table"], dict(stage_input), policy=candidate.policy)
         decision_match = _shade_decisions_same(decisions, learning["decisions"])
         state_match = _shade_states_same(baseline.to_dict(), after.to_dict())
-        original_forecast = replay_forecast(event, dependencies, as_of=as_of)["baseline"]
+        original_forecast = replay_forecast(event, dependencies, as_of=as_of,
+                                           **({"curve_scope": "raw_checkpoint"} if mtg else {}))["baseline"]
         baseline_ok &= decision_match and state_match and original_forecast["accepted"]
         # An incorrect baseline cannot be reset from the next recorded state.
         if not state_match:
@@ -439,9 +446,10 @@ def replay_shading_stream(stream, *, candidates=(), initial_state="recorded", se
             forecast = ForecastEngine(site, arm["table"]).forecast(weather, now)
             outputs[name] = {"version": arm["candidate"].version, "decisions": arm_decisions[name],
                              "shading": arm["table"].to_dict(), "result": forecast,
+                             **({"curve_scope": "raw_shading_candidate_nwp_only"} if mtg else {}),
                              "support_status": "available_intervals_only" if forecast.points else "unavailable:no_forecast_support",
                              "coverage_policy": "omitted_intervals_are_unavailable"}
-        yield {"record_type": "step", "event_id": event["event_id"], "step_id": learning["step_id"], "step_sequence": sequence,
+        yield {"record_type": "step", **scope, "event_id": event["event_id"], "step_id": learning["step_id"], "step_sequence": sequence,
                         "issued_at": now.isoformat(), "input_sha256": input_hash, "replay_source_sha256": current["source_sha256"],
                         "baseline": {"decisions_match": decision_match, "state_match": state_match,
                                      "decisions": decisions, "original_forecast": original_forecast},
@@ -449,6 +457,7 @@ def replay_shading_stream(stream, *, candidates=(), initial_state="recorded", se
         seen_steps.add(learning["step_id"])
         previous_id, previous_time = learning["step_id"], now
     yield {"record_type": "summary", "schema": 1, "session_id": session_id, "source": source[0], "generation": source[1],
+            **({"curve_scope": "original_raw_checkpoint_only", "published_mtg_replay": "not_evaluated"} if mtg_seen else {}),
             "initial_state": initial_state, "initial_state_scope": "unverified_preexisting_history" if initial_state == "recorded"
             else "observed_segment_only", "baseline": {"accepted": bool(baseline_ok and software_match),
                                                         "software_match": software_match},

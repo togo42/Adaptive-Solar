@@ -15,7 +15,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.adaptive_solar.core.archive import canonical_bytes
-from custom_components.adaptive_solar.core.models import SiteConfig
+from custom_components.adaptive_solar.core.models import SiteConfig, utc_time
 from custom_components.adaptive_solar.core.mtg_shade import MTG_SOURCE, parse_mtg_handoff
 from scripts.collect_mtg_shade import transfer_handoff
 from scripts.replay_paths import validate_output, write_output
@@ -28,6 +28,24 @@ def _unique(pairs):
             raise ValueError("duplicate relay JSON key")
         result[key] = value
     return result
+
+
+def _validate_transport_handoff(payload, site):
+    """Validate internal support, not availability against an intermediate clock.
+
+    HA alone decides whether the preserved receipt is available at its current
+    time. Even a one-second clock offset must not rewrite a source attempt as a
+    transport failure. This does not relax HA's future/stale-input rejection.
+    """
+    attempt = payload
+    if isinstance(payload, dict) and payload.get("schema") == "irradiance-live-capture-v1":
+        attempts = payload.get("satellite")
+        if isinstance(attempts, list) and len(attempts) == 1:
+            attempt = attempts[0]
+    validation_at = datetime.now(UTC)
+    if isinstance(attempt, dict) and attempt.get("received_at") is not None:
+        validation_at = max(validation_at, utc_time(datetime.fromisoformat(attempt["received_at"])))
+    parse_mtg_handoff(payload, site, validation_at)
 
 
 def relay(source_host, source_path, target_host, site, output, *, source_ssh_config=None, inputs=()):
@@ -60,8 +78,9 @@ def relay(source_host, source_path, target_host, site, output, *, source_ssh_con
         if response.returncode or len(response.stdout) > 262144:
             raise ValueError("relay source unavailable")
         payload = json.loads(response.stdout, object_pairs_hook=_unique)
-        parse_mtg_handoff(payload, site, datetime.now(UTC))
-    except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+        _validate_transport_handoff(payload, site)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError,
+            subprocess.SubprocessError):
         status = "handoff_transport_error"
         payload = {"schema": "mtg-shade-handoff-v1", "source_id": MTG_SOURCE,
                    "site": {"latitude": site.latitude, "longitude": site.longitude},

@@ -107,6 +107,25 @@ einen getrennten Telemetrieordner, eine gemeinsame `run_id` und den ursprünglic
 `sitecustomize`-Hook in einem Manifest des Schemas
 `adaptive-solar-pinned-runtime-trace-v1`.
 
+Repository-Quellpfad und getrennte Helferinstallation sind nicht identisch.
+Für den ausdrücklich eingerichteten Aufsatz werden die unveränderten Originale
+in dieses gemeinsame Helferlayout kopiert und dort vollständig gepinnt:
+
+```text
+helper/
+  scripts/archive_runtime_trace.py       <- scripts/archive_runtime_trace.py
+  scripts/runtime_metrics.py            <- scripts/runtime_metrics.py
+  bootstrap/sitecustomize.py            <- tools/archive_runtime_trace/sitecustomize.py
+```
+
+`load_manifest` leitet die Helferwurzel aus seiner tatsächlichen eigenen Datei
+ab und prüft den Hook unter dem benachbarten `bootstrap/`, nicht unter dem
+Repository-Quellpfad `tools/`. `source_root` bezeichnet dagegen den separat
+gepinnten unveränderten Archivrunner. Es gibt keine automatische Installation
+dieses Messaufsatzes beim normalen Repository-Checkout. Die Regressionen bauen
+dieses Kopierlayout tatsächlich auf;
+eine Pfadänderung auf `tools/...` würde diesen Installationsvertrag verletzen.
+
 Die explizite Umgebung verwendet `ADAPTIVE_SOLAR_RUNTIME_TRACE` für den
 absoluten Manifestpfad und `ADAPTIVE_SOLAR_RUNTIME_TRACE_SHA256` für seinen
 externen Hash. Der Bootstrap liegt vorübergehend auf `PYTHONPATH`. Vorher

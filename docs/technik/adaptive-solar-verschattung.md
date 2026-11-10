@@ -165,6 +165,16 @@ Gemessene Energie bleibt. Die Aktivierungsschwellen des Lerners bleiben. Später
 Vertragswechsel dürfen `beam_shade_v1` nur verwerfen, wenn sich die Definition
 von `t` ändert.
 
+**Abgrenzung im lokalen Build 0.2.25:** Die obige historische
+`stale_beam_shade_baseline`-Beschreibung autorisiert keinen operativen Joinfilter
+gegen die heutige Tabelle. Regime-/Blockgrenzen und Trainingsphase werden vor
+der Phasenfilterung bestimmt. Holdouts benutzen nur die bei ihrem Issue
+verfügbaren Trainingslabels; unvereinbare Baselines bleiben als Physikfallback
+in der Bewertung sichtbar. Nur der ausdrücklich aktuelle Diagnosejoin mit
+`shading=` darf zusätzlich gegen die übergebene Tabelle prüfen.
+[Kausaler Vertrag](implementation-contract.md#lernen-und-archiv)
+und [Aufruferprüfung](../entwicklung/mtg-r4-laufzeitpruefung.md).
+
 ### 4.5 Diagnose
 
 Je Stufe erscheint unter dem bestehenden Lernstatus ein Block `beam_shade`. Der

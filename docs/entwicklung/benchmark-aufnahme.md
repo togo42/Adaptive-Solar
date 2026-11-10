@@ -206,6 +206,23 @@ vollständige positive Qualitätsrevision kann dieselben unveränderten Istwerte
 wieder qualifizieren; konkurrierende Qualitätsaussagen gleicher Revision
 bleiben gesperrt. Eine noch spätere negative Revision sperrt erneut.
 
+Vollständig belegte Recorderstunden, deren **einziger** Ausschlussgrund
+`curtailed` ist, bleiben zusätzlich als neutrale Abregelungsbeobachtung für den
+Evaluator erhalten: `curtailed=true`, `power_w=null`, tatsächliche Verfügbarkeit
+`max(retrieved_at, validated_at)`. Das gilt lesend auch für das bestehende
+`normalization.excluded`-Format, ohne Rohcaptures umzuschreiben. Es entsteht weder
+ein positives Energielabel noch Nullersatzenergie. So zählt eine belegte
+Abregelungsstunde als `excluded.curtailed`, nicht fälschlich als `missing_actual`;
+fehlende oder anderweitig mangelhafte Daten werden nicht zur Verbesserung der
+Abdeckung aus dem Nenner genommen. Reset-, Metadaten-, Abdeckungs- und
+Revisionssperren bleiben wirksam. Vollständige geplante Tagesorigins und
+Tagesenergien bleiben separat erforderlich. [CLI-Gegenbeweis und Grenzen](mtg-r5-istwertpruefung.md).
+Verfügbare Rohenergien derselben Stunde werden unabhängig von der späteren
+Statuspräferenz verglichen: Ein Wechsel zwischen neutraler Abregelung und
+positivem Istwert darf einen Rohwertkonflikt nicht verdecken. Widersprüchliche
+Capturemengen erfordern explizite Archivselektion, nicht eine günstige
+Eingabereihenfolge; erst nach `as_of` verfügbare Revisionen wirken nicht früher.
+
 Erst nach tatsächlicher Prüfung `--quality data/actual-quality.json` ergänzen. Unbekannte Qualität ausschließen; später geprüfte Masken behalten ihre echte Verfügbarkeitszeit, keine rückdatierten Labels. Integrierte Leistung ist keine native Gerätezählung: zusätzlich Verfügbarkeit, Abdeckung, Reset-/Integrationsverhalten und unabhängige Referenz prüfen. Ein Gesamtzähler qualifiziert nicht automatisch Teilzähler; nominelles Hardwarelimit ist keine betriebliche Abregelung.
 
 Archiviert werden native WS-Millisekunden, Metadaten/Einheiten, Rohänderungen und Qualitätsprovenienz. Eine Vorläuferstunde hilft, nach Statistiklücken aufgelaufene Deltas auszuschließen. Recorder-Korrekturen bleiben eigene Revisionen; Widersprüche klären. Spät geprüfte Altstände verdecken keine neuere Invalidierung. Dateisperre schützt Ergänzungen.

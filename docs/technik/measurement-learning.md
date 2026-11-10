@@ -181,6 +181,17 @@ Messsupport wird nicht erneut als zusätzliches Fenster verwendet. Überlappende
 Originalziele und mehrere echte Forecast-Origins bleiben bei Historienstunden
 und Gewichten ebenfalls auf ihre gemeinsame Messdauer begrenzt.
 
+Das kleine Kontinuitätsbudget beträgt auch hier höchstens fünf Sekunden je
+Stunde **finaler** Zieldauer, also bis zu 6,25 Sekunden bei 75 Minuten, weiterhin
+höchstens eine Sekunde je Einzellücke. Weil der finale echte Endpunkt beim
+Aufbau noch nicht bekannt ist, wird zunächst nur die maximale 75-Minuten-Grenze
+geprüft; am ersten Endpunkt ab einer Stunde muss das Fenster vor jeder
+Forecastprüfung sein tatsächliches zeitanteiliges Budget erfüllen. Eine frühe
+Zwischenprüfung gegen eine kürzere Teilkette darf kein später zulässiges Fenster
+verwerfen. Ein unzulässiges finales Fenster wird verbraucht, nicht nach günstigen
+Forecasts verlängert oder verschoben. Fehlzeit trägt weder Energie noch Dauer
+oder Lerngewicht. [Gegenproben und Grenzfälle](../entwicklung/mtg-r5-endpunktpruefung.md).
+
 Für ein solches Fenster braucht der Join einen tatsächlich archivierten,
 **gemeinsamen ursprünglichen Ausgabezeitpunkt**. Dessen Quellzellen müssen jeden
 gemessenen Zeitbereich vollständig abdecken. Ihre ursprünglichen Baseline-
@@ -188,8 +199,12 @@ Intervallmittel werden über exakt diesen Support integriert; numerische
 Archivfeatures werden mit denselben Zeitgewichten aggregiert. Es wird keine
 historische Physik neu berechnet. Gemessene Deltas werden niemals an einer
 Prognosegrenze geteilt. Verschiedene Ausgabezeitpunkte oder GHI-Regime,
-fehlende Forecastbereiche, `source_partial_at_issue` und mit dem aktuellen
-Schattenstand unvereinbare Quellbaselines sperren das zusätzliche Fenster.
+fehlende Forecastbereiche, `source_partial_at_issue` und untereinander
+inkompatible archivierte Schattenphasen sperren das zusätzliche Fenster.
+Der operative Join prüft nicht gegen die heutige Tabelle vor dem kausalen
+Trainings-/Validierungsschnitt. Erst der Lerner prüft die Unterstützung seiner
+trainingsgebundenen Phase; ein ausdrücklich mit `shading=` angeforderter
+Diagnosejoin darf getrennt die übergebene aktuelle Tabelle prüfen.
 
 Der Sonnenazimut wird zyklisch aggregiert: `sun_azimuth_deg` folgt der Richtung
 des zeitgewichteten Sinus-/Kosinusmittels, sodass 359° und 1° nach Norden zeigen.

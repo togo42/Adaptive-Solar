@@ -262,22 +262,34 @@ def compare_results(expected: ForecastResult, actual: ForecastResult, tolerance_
 
 
 def replay_forecast(event: dict, events: list[dict], *, as_of: datetime | None = None,
-                    candidates: tuple[Candidate, ...] = (), tolerance_w=1e-6):
+                    candidates: tuple[Candidate, ...] = (), tolerance_w=1e-6, curve_scope="published"):
     """Rebuild exact fitted baseline and independent candidates on frozen input.
 
     Candidates receive separately deserialized input/state, preventing mutation
     of another arm. The input hash includes the full archived result/config/state.
+    ``raw_checkpoint`` explicitly compares only the original RAW result/state,
+    including in MTG exports. It never accepts the published MTG curve or arms.
     """
+    if curve_scope not in ("published", "raw_checkpoint"):
+        raise ValueError("unknown replay curve scope")
     if event["kind"] != "forecast_issued":
         raise ValueError("expected a forecast_issued event")
     event = hydrate_forecast(event, events)
     payload = event["payload"]
-    if "mtg_shade" in payload:
+    expected_result = payload.get("result")
+    if "mtg_shade" in payload and curve_scope == "published":
         # Its checkpoint deliberately remains the uncontaminated legacy RAW
         # state, whereas result is the active separate MTG forecast. Comparing
         # those as if they were one baseline would certify the wrong policy.
         raise ValueError("MTG forecast replay is not supported by the legacy replay path; "
                          "use the frozen MTG comparison arms for monitoring")
+    if "mtg_shade" in payload:
+        mtg = payload["mtg_shade"]
+        expected_result = mtg.get("raw_result") if isinstance(mtg, dict) else None
+        if (not isinstance(expected_result, dict) or not {
+                "issued_at", "points", "model_status", "member_points", "member_issued_at",
+                "inverter_status", "diagnostic_status"} <= expected_result.keys()):
+            raise ValueError("MTG export lacks complete original RAW result for its checkpoint")
     if as_of is not None and timestamp(event["received_at"]) > utc_time(as_of):
         raise ValueError("forecast was not archived at requested as-of cutoff")
     if timestamp(payload["issued_at"]) > timestamp(event["received_at"]):
@@ -295,7 +307,9 @@ def replay_forecast(event: dict, events: list[dict], *, as_of: datetime | None =
     version_match = all(current_software.get(key) == archived_software.get(key)
                         for key in ("source_sha256", "libraries", "export_schema"))
     baseline = engine_candidate(_inputs(payload, state))
-    comparison = compare_results(result_from_json(payload["result"]), baseline, tolerance_w)
+    comparison = compare_results(result_from_json(expected_result), baseline, tolerance_w)
+    if curve_scope == "raw_checkpoint":
+        comparison["curve_scope"] = "original_raw_checkpoint_only"
     comparison["software_match"] = version_match
     comparison["accepted"] = comparison["matched"] and version_match
     comparison["verified_weather_receipts"] = verified_weather

@@ -289,3 +289,35 @@ Wartefristen, künstliche Frische oder erfundene Energie gelöst. Der technische
 MTG-Start benötigt weiterhin keine lückenlosen Stunden/Tage oder statistische
 30-Tage-Prognoseabnahme; tatsächliche Software-/Transport- und Betriebsnachweise
 bleiben davon getrennt erforderlich.
+
+## 9. R5: Gegenbeweise, RAW-Scope und erhaltene Ausschlüsse
+
+Die R5-Serie auf `81c1504fd78f4ed628eadce5f52591e11dfa6103` wurde vollständig
+und separat nativ auditiert: **neun gültige Teilprüfungen, null Auditfehler,
+zehn Findings, `blocked_series`**. Die folgenden lokalen Gegenbeweise und
+Korrekturen ändern dieses Originalurteil nicht und sind keine neue Gesamtabnahme.
+
+| Partition / ID | Einordnung und resultierender Vertrag |
+| --- | --- |
+| tests-1 / AS-001, tests-2 / AS-001, documentation / AS-001 | Alle drei Physikbehauptungen mit echter manifestgebundener pvlib 0.16.1 widerlegt: ASHRAE clippt bereits negative Werte und abs(AOI)≥90°, `poa_components` begrenzt Direktstrahlung auf ≥0. Diffusstrahlung wird nicht durch negatives Direktlicht ausgelöscht. Faiman vor IAM kann bei IAM=0 thermisch P1<P0 ergeben; `low_beam` verhindert dann eine Tabellenänderung. Physikquelle unverändert, echte Clip-/Referenzregressionen ergänzt. [Gegenprüfung](mtg-r5-physikpruefung.md). |
+| tooling / AS-001/002 | Keine bestätigten öffentlichen Codefehler: Die Relay-Unit ist ausdrücklich hostbezogen anzupassen, kein automatischer venv-Installer. Der Telemetrieaufsatz kopiert seine drei Helfer absichtlich in `helper/scripts/` und `helper/bootstrap/`; der Repositorypfad `tools/` ist die Kopierquelle, nicht der installierte Hookpfad. Beide Codepfade bleiben unverändert. [Explizites Kopierlayout](archiv-laufzeittelemetrie.md#gepinnte-bestehende-installation-einmal-beobachten). |
+| tooling-interfaces / AS-001 | Bestätigt: Nur vollständig geprüfte Recorderstunden mit ausschließlich `curtailed`-Ausschluss werden zusätzlich als neutrale Records mit `power_w=null` gelesen. Abregelung bleibt aus dem Evaluationsnenner ausgeschlossen statt fälschlich als `missing_actual` zu zählen. Keine positive Energie, Rückdatierung oder Ersetzung von Reset-/Abdeckungs-/Revisionsnachweisen. Vollständige Tagesorigins bleiben getrennt erforderlich. [Istwertprüfung](mtg-r5-istwertpruefung.md). |
+| selection-interfaces / AS-001 | Bestätigt: Die Zwischenhostuhr darf einen intern gültigen echten Versuch nicht zum Transportfehler umschreiben. Receipts bleiben erhalten; HA prüft Zukunft und Alter weiter strikt. Der Nachreview fand außerdem unbehandelte Struktur-/UTC-/Rekursionfehler, die den alten Erfolg stehenließen; sie werden innerhalb der Quellvalidierung als Fehlerhandoff weitergereicht. Pfadkollisionen bleiben davor gesperrt. [Relayprüfung](mtg-r5-relay-pruefung.md). |
+| selection-interfaces / AS-002 | Bestätigt: Endpunktfenster erhalten das schon vertragliche finale Budget von fünf Sekunden je Stunde ihrer echten Zieldauer. Aufbau bis höchstens 6,25 Sekunden, abschließende zeitanteilige Prüfung vor Forecastauswahl. Keine strengere frühe Teilkettenprüfung, keine Fensterverlängerung nach schlechten Prognosen und keine Energie in Lücken. [Endpunktprüfung](mtg-r5-endpunktpruefung.md). |
+| integration / AS-001/002 | Bestätigt: Schattenreplay prüft bei MTG weiterhin die ursprüngliche RAW-Kette, ausdrücklich gegen `raw_result`, nicht gegen die operative MTG-Kurve. Ergebniskennzeichnung unterscheidet RAW-Abnahme und `published_mtg_replay=not_evaluated`. Der Standard-Vollreplay lehnt MTG weiter ab. Supportimport und bekannte deklarierte Konflikte manueller Inputs werden vollständig vor jedem Fit abgewiesen, statt MTG-Baselines mit RAW-Fits zu paaren. [Replayprüfung](mtg-r5-replay-pruefung.md). |
+
+Die Korrekturen verändern weder die eingefrorene Satellitenformel noch
+Schattenlern-, Residual- oder Quellenqualitätsgates. Uhrversatz ist kein neuer
+Quellenempfang; ein neutraler Abregelungsmarker ist kein Energielabel; eine
+RAW-Replayabnahme bestätigt keine MTG-Prognose. Unmarkierte manuelle Altinputs
+bleiben Herkunftsbehauptungen des Aufrufers, keine aus Zahlen bewiesene Quelle.
+Die lokalen Nachreviews bestätigten zusätzlich einen Tupel-Bypass bekannter
+Provenienzkonflikte sowie einen Rohrevisionsvergleich aus, der beim Wechsel
+zwischen Abregelungsmarker und positivem Istwert übersprungen wurde.
+Beide Geschwisterfehler sind korrigiert: Collectionformen werden nun vor jedem
+Fit konsistent geprüft; verfügbare
+Rohrevisionen werden vor jeder Statuspräferenz und unabhängig von der
+Capture-Reihenfolge verglichen. Spätere Evidenz bleibt bis zu ihrer tatsächlichen
+Verfügbarkeit wirkungslos. Die ursprünglichen negativen Belege bleiben erhalten.
+Gezielte Tests und Nachreviews ersetzen keine abschließende integrierte
+Quell-/Paketprüfung oder neue externe Annahme des resultierenden Standes.

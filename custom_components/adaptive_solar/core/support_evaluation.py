@@ -3,6 +3,8 @@
 This does not replay the final HA forecast: downstream power nowcast and its
 reference selection are outside this experiment. Caller-qualified measurements
 are evidence assertions, not source qualification performed by this module.
+Only original RAW baselines belong to the residual fit contract. MTG exports
+are rejected, not silently turned into a RAW-fit/MTG-baseline hybrid experiment.
 """
 from __future__ import annotations
 
@@ -28,12 +30,49 @@ MAX_TASKS = 100_000
 MAX_FITS = 256
 
 
+def _require_raw_scope(record):
+    """Reject declared MTG/mixed baselines, including manually frozen inputs.
+
+    Legacy unmarked v1 records assert original RAW inputs. Numeric features alone
+    cannot establish which table produced them; this is not source certification.
+    Check record metadata, not arbitrary stage IDs in output_caps_w or features.
+    """
+    if not isinstance(record, dict):
+        raise ValueError("support scope record must be an object")
+    if "mtg_shade" in record:
+        raise ValueError("MTG support evaluation cannot pair published baselines with RAW fits")
+    if record.get("baseline_scope", "original_raw") != "original_raw":
+        raise ValueError("support evaluation requires original RAW baseline scope")
+
+
+def _validate_raw_scopes(payload):
+    """Preflight every scope before any fit, deduplication or task selection."""
+    _require_raw_scope(payload)
+    for key, maximum in (("fits", MAX_FITS), ("tasks", MAX_TASKS)):
+        for row in _list(payload.get(key), key, maximum):
+            _require_raw_scope(row)
+    # Older caller-authored v1 inputs may carry opaque prose or a single object
+    # as provenance. Preserve those forms; check every actual metadata record.
+    # Tuples have the same canonical JSON as lists. Follow nested provenance
+    # collections too, with one total item budget rather than a fresh allowance
+    # per group. Arbitrary dictionary fields remain opaque, not guessed scopes.
+    pending, remaining = [payload.get("provenance")], MAX_TASKS
+    while pending:
+        record = pending.pop()
+        if isinstance(record, dict):
+            _require_raw_scope(record)
+        elif isinstance(record, (list, tuple)):
+            rows = _list(record, "provenance", remaining)
+            remaining -= len(rows)
+            pending.extend(rows)
+
+
 def _digest(value):
     return hashlib.sha256(canonical_bytes(value)).hexdigest()
 
 
 def _list(value, name, maximum):
-    if not isinstance(value, list) or len(value) > maximum:
+    if not isinstance(value, (list, tuple)) or len(value) > maximum:
         raise ValueError(f"invalid or oversized {name}")
     return value
 
@@ -285,6 +324,7 @@ def evaluate_support(payload):
     if not isinstance(payload, dict) or payload.get("schema") != SCHEMA:
         raise ValueError("unknown support evaluation schema")
     canonical_bytes(payload)  # Reject NaN and non-JSON input before fitting.
+    _validate_raw_scopes(payload)
     timezone_name = payload["timezone"]
     ZoneInfo(timezone_name)
     as_of = timestamp(payload["as_of"])
@@ -403,6 +443,7 @@ def frozen_from_events(events, event_ids, *, as_of, actuals=(), schedule=None):
             raise ValueError("different archive sources require separate analyses")
         producer_identity = identity
         payload = event["payload"]
+        _require_raw_scope(payload)
         issue, receipt = timestamp(payload["issued_at"]), timestamp(event["received_at"])
         if not issue <= receipt <= as_of:
             raise ValueError("forecast cutoff/receipt exceeds analysis cutoff")

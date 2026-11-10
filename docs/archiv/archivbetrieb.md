@@ -295,6 +295,15 @@ Der ursprüngliche Lernverlauf wird aus seinem aufgezeichneten Ausgangszustand
 Schritt für Schritt nachgerechnet und gegen Entscheidungen, Folgezustände und
 Originalprognosen geprüft. Dieser Ausgangszustand kann schon vor Archivbeginn
 gelernt worden sein; er bleibt als nicht nachgewiesene Vorgeschichte markiert.
+Bei aktivem MTG gilt diese Prüfung ausschließlich für die ursprüngliche
+RAW-Kette und ihren archivierten `mtg_shade.raw_result`-Checkpoint.
+`curve_scope=original_raw_checkpoint_only` und
+`published_mtg_replay=not_evaluated` markieren dies in Schritt und Zusammenfassung.
+Die veröffentlichte MTG-Kurve und die drei eingefrorenen MTG-Monitoringarme
+werden dadurch nicht abgenommen. Ein fehlender RAW-Checkpoint bleibt ein Fehler;
+die normale Vollforecast-Replay-CLI lehnt MTG weiterhin ab.
+Die separate Supportauswertung darf diese MTG-Ausgaben nicht mit RAW-Fits paaren.
+[Scopegrenzen und CLI-Regressionen](../entwicklung/mtg-r5-replay-pruefung.md).
 Die Vergleichsarme besitzen jeweils eine eigene Tabelle:
 
 - `--initial-state empty` lässt beide Arme ab Beginn der erfassten Sitzung neu

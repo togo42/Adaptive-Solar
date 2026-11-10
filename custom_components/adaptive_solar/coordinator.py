@@ -319,7 +319,12 @@ def _endpoint_training(archive, measurement_indexes, existing, as_of, shading, o
                 continue
             lineage = continuity(row)
             observed = utc_time(datetime.fromisoformat(row["observed_at"]))
-            if current is None or row.get("boundary_reason") is not None or not can_follow(current, start, lineage):
+            # The final endpoint is not known yet. An incremental duration
+            # budget would reject early gaps even when the first >=1h window
+            # later qualifies. Bound construction by the maximum 75min budget,
+            # then check the actual duration before considering any forecasts.
+            if current is None or row.get("boundary_reason") is not None or not can_follow(
+                    current, start, lineage, budget_seconds=MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR * 4500 / 3600):
                 current = MeasuredBlock(start, end, row["energy_kwh"], observed, ((start, end),), lineage)
             else:
                 gap = (start - current.end).total_seconds()
@@ -330,7 +335,8 @@ def _endpoint_training(archive, measurement_indexes, existing, as_of, shading, o
             if elapsed < 3600:
                 continue
             candidate, current = current, None
-            if elapsed > 4500 or candidate.duration < 3600 * MIN_MEASUREMENT_COVERAGE:
+            if (elapsed > 4500 or candidate.duration < 3600 * MIN_MEASUREMENT_COVERAGE
+                    or candidate.gap_seconds > MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR * elapsed / 3600):
                 continue
             position = bisect_left(occupied_starts.get(inverter, []), candidate.end) - 1
             if position >= 0 and occupied[inverter][position][1] > candidate.start:

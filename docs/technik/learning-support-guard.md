@@ -149,6 +149,22 @@ Der eingefrorene JSON-Vertrag trägt
 | `actuals` | `start`, `end`, `inverter_id`, `power_w` als Intervallmittel, `observed_at`, `curtailed`, `qualified` und `quality_source` |
 | `schedule` | Optional vorab deklarierte `EvaluationWindow`-Liste mit `cutoff`, `start`, `end`, `inverter_id` und optionalem `daylight` |
 
+Fit und Baseline müssen zur **ursprünglichen RAW-Politik** gehören, nicht zu
+OUTPUT-RAW oder zur operativen MTG-Kurve. Der native Import weist ausgewählte
+Ereignisse mit `mtg_shade` deshalb vollständig zurück, auch Fehlerfallbacks oder
+Exporte mit zusätzlich nicht ausgewählten Stufen. Manuelle Eingaben werden vor
+jedem Fit und vor Aufgaben-/Duplikatauswahl auf bekannte Scopekonflikte geprüft:
+`mtg_shade` ist als Metadatum auf oberster Ebene, in Fits, Tasks und
+Provenienzrecords unzulässig; optionales `baseline_scope` darf ausschließlich
+`original_raw` sein. Unmarkierte Altinputs behaupten weiterhin RAW-Herkunft;
+Zahlen allein beweisen diese Herkunft nicht. Frei gewählte Stufenkennungen sind
+keine solchen Metadaten. [MTG-/RAW-Replaygrenze](../entwicklung/mtg-r5-replay-pruefung.md).
+Provenienzcollections werden auch als Tupel und in verschachtelten
+Listen-/Tupelgruppen vollständig vor Fits geprüft, mit gemeinsamem Gesamtbudget.
+Damit ergibt derselbe kanonische JSON-Inhalt keine andere Scopeentscheidung
+zwischen Direkt-API und JSON-Roundtrip. Beliebige Felder innerhalb eines
+Provenienzobjekts bleiben opaque; daraus wird keine Quellenprüfung erfunden.
+
 Alle Zeitstempel benötigen eine Zeitzone. Bei selbst erstellten Eingaben ist
 ein fehlendes `available_at` die explizite Annahme, dass die Aufgabe bereits
 bei `issued_at` verfügbar war. Der native Import verwendet immer den echten

@@ -98,6 +98,11 @@ privaten Archivhost voraus; die Prognoseintegration benötigt diesen Host nicht.
 - [R4-DST-Prüfung](entwicklung/mtg-r4-dst-pruefung.md): echte SPA-Nachbartage, widerlegter Indexbefund und verstärkte Frühjahrslückenprüfung.
 - [R4-Reviewauditfehler](entwicklung/mtg-r4-reviewaudit.md): belegte Kapazitäts-/Transportfehler, unverändert strikte Ablehnung und keine automatische Wiederholung.
 - [R4-Quellen- und Lernzeitprüfung](entwicklung/mtg-r4-laufzeitpruefung.md): getrennte Quellen-/Modellierungsgrenzen, tatsächliche Historienstützung, MTG-Rollenbindung und kausale Join-/Fit-Aufrufer.
+- [R5-Physikgegenprüfung](entwicklung/mtg-r5-physikpruefung.md): echte pvlib-Clips, erhaltene Diffusstrahlung und thermisch-optische P0/P1-Grenzen ohne Modelländerung.
+- [R5-Relayprüfung](entwicklung/mtg-r5-relay-pruefung.md): unveränderte Quellenreceipts bei Uhrversatz und explizite Fehlerweitergabe bei ungültigen Eingaben.
+- [R5-Replaygrenzen](entwicklung/mtg-r5-replay-pruefung.md): ursprüngliche RAW-Schattenkette bei MTG-Exporten und Ablehnung gemischter Support-/Residualinputs.
+- [R5-Endpunktfenster](entwicklung/mtg-r5-endpunktpruefung.md): zeitanteiliges finales Lückenbudget ohne strengere Zwischenbudgets oder erfundene Energie.
+- [R5-Istwertabregelung](entwicklung/mtg-r5-istwertpruefung.md): neutrale vollständige Recorderstunden statt verlorener Abregelungskennzeichnung im Evaluationsnenner.
 - [Grok-Befunde unabhängig geprüft](entwicklung/grok-befundpruefung-20261103.md): vollständige Zuordnung von 41 Meldungen zu 35 Themen mit Primärbelegen und Prüfgrenzen.
 - [Korrekturen der offenen Grok-Themen](entwicklung/grok-befundkorrekturen-20261103.md): Umsetzung der bestätigten und eingeschränkt bestätigten Teilprobleme mit Regressionen und Nachweisgrenzen.
 - [Vergleichsaufnahme](entwicklung/benchmark-aufnahme.md): Recorder-Istwerte und Referenzprognosen.

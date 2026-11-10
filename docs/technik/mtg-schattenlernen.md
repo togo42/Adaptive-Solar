@@ -176,6 +176,17 @@ Checkpoint darf nicht versehentlich die neue operative MTG-Ausgabe bestätigen.
 Die eingefrorenen Arme sind für Monitoring lesbar; eine vollständige neue
 kausale MTG-Replayabnahme wird damit nicht behauptet.
 
+Der separate Schattenreplayer prüft dagegen weiterhin die ursprüngliche
+RAW-Lernkette aller Stufen. Bei MTG-Exporten vergleicht er ausdrücklich nur
+`mtg_shade.raw_result` gegen den RAW-Checkpoint; fehlt dieser, wird kein anderer
+Arm als Ersatz genommen. Schritt und Zusammenfassung tragen
+`curve_scope=original_raw_checkpoint_only` und
+`published_mtg_replay=not_evaluated`. Seine NWP-Schattenkandidaten sind keine
+MTG-Arme. Der optionale Support-/Residualvergleich weist ausgewählte MTG-Exporte
+und bekannte deklarierte RAW-/MTG-Konflikte in manuell eingefrorenen Inputs
+vollständig vor jedem Fit zurück. Er paart keine operative MTG-Baseline mit
+RAW-Fitdaten. [Replaygrenzen und Regressionen](../entwicklung/mtg-r5-replay-pruefung.md).
+
 Neue Tagesbeginnwerte binden zusätzlich die **beim Issue angewandte** MTG-Phase,
 Option, Stufenkennung, Modell-SHA und separate Bindung in ihre Provenienz.
 Historische unmarkierte Werte bleiben unmarkiert, auch nach Optionswechsel oder
@@ -259,6 +270,13 @@ fragt weder Satelliten noch HA-States ab. Ein eigener Transportfehler ersetzt
 den Erfolg explizit durch `handoff_transport_error`, mit `received_at=null` und
 getrenntem tatsächlichen `observed_failure_at`; er erfindet keinen Satellitenempfang.
 Die ursprünglichen Satellitenreceipts bleiben auch bei wiederholtem Transfer gleich.
+Der Relayhost prüft Struktur, Standort und innere Zell-/Empfangskonsistenz,
+entscheidet aber nicht über die Verfügbarkeit anhand seiner eigenen Uhr.
+Eine intern gültige, dort noch zukünftige Receipt wird unverändert weitergereicht,
+nicht zum synthetischen Transportfehler umgeschrieben. Erst HA prüft sie gegen
+seine Uhr; bis zum tatsächlichen Empfangszeitpunkt bleibt sie dort unverfügbar.
+Es gibt keine neue Zukunftstoleranz und keine künstlich aktualisierte Frische.
+Unlesbare oder inkonsistente Eingaben bleiben explizite Relayfehler.
 
 Einen freigegebenen lokalen Dienst beaufsichtigen lassen. Status, Alter,
 Archivwachstum und verbleibenden Platz beobachten; ein Kapazitätsstopp bleibt

@@ -288,7 +288,7 @@ def normalize_capture(capture, quality=None, *, normalized_at=None) -> dict:
                 # Recorder energy is indivisible: one invalid covered part is
                 # enough to invalidate the hour, without inventing its energy.
                 reasons.update(_quality_rejections(mask))
-            if not reasons:
+            if not reasons - {"curtailed"}:
                 energy = sum(values)
                 if not math.isfinite(energy) or not math.isfinite(energy * 1000):
                     reasons.add("nonfinite_aggregate_energy")
@@ -315,10 +315,15 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
     Explicit invalid or changed predecessor values can contradict an earlier
     accepted hour, but unqualified predecessor support never creates a label
     or advances a positive raw revision.
+    Fully qualified curtailment-only exclusions become neutral observations,
+    including in historical captures. Their raw power is used internally only
+    to detect source revisions; exported power is always null. A neutral
+    observation never supersedes an energy label or resolves its quality conflict.
     """
     selected = {}
     selected_receipts = {}
     selected_quality = {}
+    qualified_raw_values = {}
     invalid_revisions = {}
     predecessors = {}
     negative_quality = {}
@@ -343,19 +348,35 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
             for mask in capture["quality"]["intervals"]:
                 if _quality_rejections(mask):
                     negative_quality.setdefault(mask["inverter_id"], []).append(
-                        (utc(mask["start"]), utc(mask["end"]), quality_validated))
+                        (utc(mask["start"]), utc(mask["end"]), quality_validated,
+                         _quality_rejections(mask)))
         quality_reasons = INVALIDATING_QUALITY_REASONS | {"missing_quality_evidence"}
         for excluded in verified["normalization"]["excluded"]:
             reasons = set(excluded["reasons"])
             key = (excluded["inverter_id"], excluded["start"], excluded["end"])
             if reasons - quality_reasons and (cutoff is None or received <= cutoff):
                 invalid_revisions.setdefault(key, []).append(received)
-        for row in verified["normalization"]["records"]:
+        for row in [*verified["normalization"]["records"], *_curtailed_records(verified)]:
             if cutoff is not None and utc(row["observed_at"]) > cutoff:
                 continue
             key = (row["inverter_id"], row["start"], row["end"])
+            # Raw revisions are independent of which control/quality status is
+            # preferred below. Never discard their evidence on a status switch.
+            values = qualified_raw_values.setdefault(key, set())
+            values.add(row["power_w"])
+            if len(values) > 1:
+                raise CaptureError("Conflicting actual revisions require explicit archive selection")
             record_quality = quality_validated or utc(row["observed_at"])
             previous = selected.get(key)
+            if previous is not None and row["curtailed"] != previous["curtailed"]:
+                # Preserve the existing positive-label/negative-mask contract:
+                # a newer negative revision still requires explicit resolution.
+                if row["curtailed"]:
+                    continue
+                selected[key] = dict(row)
+                selected_receipts[key] = received
+                selected_quality[key] = record_quality
+                continue
             if previous is not None:
                 if row["power_w"] != previous["power_w"] or row["curtailed"] != previous["curtailed"]:
                     raise CaptureError("Conflicting actual revisions require explicit archive selection")
@@ -375,7 +396,31 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
                        for stamp, power in predecessors.get(key, ()))
                 or key in invalid_quality and invalid_quality[key] >= selected_quality[key]):
             raise CaptureError("A later invalid actual revision conflicts with an accepted interval")
-    return [selected[key] for key in sorted(selected)]
+    return [{**selected[key], "power_w": None} if selected[key]["curtailed"] else selected[key]
+            for key in sorted(selected)]
+
+
+def _curtailed_records(verified):
+    """Retain only complete, raw-valid hours whose sole exclusion is curtailment.
+
+    Stored normalization stays unchanged. Its exact revalidation above proves
+    the metadata, predecessor, whole-hour quality and reset gates. Retain real
+    raw means solely for revision comparison, never as evaluation energy.
+    """
+    excluded = [row for row in verified["normalization"]["excluded"] if row["reasons"] == ["curtailed"]]
+    if not excluded:
+        return []
+    raw = verified["raw"]
+    mappings = {row["inverter_id"]: row["statistic_ids"] for row in raw["mappings"]}
+    needed = {key for row in excluded for key in mappings[row["inverter_id"]]}
+    changes = {key: {row["start"]: row.get("change") for row in raw["statistics"][key]}
+               for key in needed}
+    factor = ENERGY_FACTORS[raw["request"]["units"]["energy"]]
+    observed = max(utc(verified["retrieved_at"]), utc(verified["normalization"]["quality_provenance"]["validated_at"]))
+    return [{**{key: row[key] for key in ("inverter_id", "start", "end")},
+             "power_w": sum(changes[key][utc(row["start"]).timestamp() * 1000] * factor
+                            for key in mappings[row["inverter_id"]]) * 1000,
+             "observed_at": observed.isoformat(), "curtailed": True} for row in excluded]
 
 
 def _predecessor_revisions(verified):
@@ -431,11 +476,15 @@ def _quality_invalidations(selected, negative_quality):
         if not keys:
             continue
         starts, ends = [utc(key[1]) for key in keys], [utc(key[2]) for key in keys]
-        for start, end, revision in masks:
+        for start, end, revision, reasons in masks:
             # Exact boundary contact does not overlap an indivisible hour.
             first, stop = bisect_right(ends, start), bisect_left(starts, end)
             for position in range(first, stop):
                 key = keys[position]
+                if selected[key]["curtailed"] and reasons == {"curtailed"}:
+                    # Consistent negative control evidence cannot invalidate
+                    # its own neutral observation; every other defect can.
+                    continue
                 invalid[key] = max(invalid[key], revision) if key in invalid else revision
     return invalid
 
