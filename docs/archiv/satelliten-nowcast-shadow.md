@@ -261,6 +261,15 @@ GHI-Provenienz, Istlücken und Abregelung bleiben explizit ausgeschlossen.
 Die Ausschlussgründe der validierten Ist-Capture-Revisionen bleiben zusätzlich
 gezählt; diese Revisionszähler sind keine Anzahl unabhängiger Messstunden.
 
+`task_mean_power_mae_w` und `task_mean_power_rmse_w` aggregieren absolute
+beziehungsweise quadrierte Fehler **ganzer Aufgabenmittel**, gewichtet mit deren
+UTC-Dauer, bei RMSE mit abschließender Quadratwurzel. Nur vollständig gemeinsam
+gedeckte Aufgaben zählen; Teildeckung wird nicht mit voller Dauer gewichtet.
+Fehler innerhalb eines Aufgabenmittels können
+sich ausgleichen, zwischen Aufgaben dagegen nicht in MAE/RMSE. Die Energiefehler
+bleiben gleich je Aufgabe gewichtet. Die [R6-Gegenproben](../entwicklung/mtg-r6-transferpruefung.md)
+ändern weder dieses Maß noch die Messgrenzen.
+
 Satellitenausfall/Alterssperre ergibt bei gültiger GHI-Baseline einen **neutralen
 Fallback**, keinen Ausfall der produktiven Baseline. Die Statuszähler unterscheiden
 diesen Fallback von echtem Quellengebrauch und neutraler Übereinstimmung. Neuere

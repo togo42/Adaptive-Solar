@@ -256,9 +256,12 @@ Die öffentliche SSH-Publishervorlage kanonisiert ausschließlich den festen,
 vom Betreiber eingerichteten `/config`-Root. Ein legitimer SSH-App-Rootalias
 wird damit unterstützt; Suffix `adaptive_solar_inputs`, Zieldatei und ihre
 kanonischen Vorfahren bleiben symlinkfrei, sämtliche Datei-/Größen-/Schema-/
-Atomic-/Readbackgates erhalten. Ein laufender Collector allein belegt noch
-keine erfolgreiche Zustellung. Ein enger privater Adapter kann zusätzlich den
-erwarteten kanonischen Zielroot fest binden. Keine allgemeine Symlinkerlaubnis,
+Atomic-/Readbackgates erhalten. Der optionale direkte Push ist Best-Effort:
+Ein Transferfehler wird gezählt und protokolliert; ein späterer regulärer Poll
+kann dieselbe lokal veröffentlichte Datei auch ohne neuen Satellitenversuch
+erneut übertragen. Ein laufender Collector allein belegt weder aktuelle
+Quellenaufnahme noch erfolgreiche Zustellung. Ein enger privater Adapter kann
+zusätzlich den erwarteten kanonischen Zielroot fest binden. Keine allgemeine Symlinkerlaubnis,
 kein Dockerzugriff oder Abschalten eines App-Schutzmodus als Ausweg.
 Die HA-Leserprüfung erhält ihren vertrauten Root dagegen direkt aus
 `hass.config.config_dir`, nicht aus der Mountansicht einer anderen App.
@@ -266,9 +269,15 @@ Die HA-Leserprüfung erhält ihren vertrauten Root dagegen direkt aus
 Fehlt dem Collectorhost bereits eingerichteter SSH-Zugang zu HA, **keinen neuen
 Rootzugang erfinden**. Der reine Dateihelfer `scripts/relay_mtg_shade_input.py`
 kann über zwei bestehende Zugänge die normalisierte Datei weiterreichen. Er
-fragt weder Satelliten noch HA-States ab. Ein eigener Transportfehler ersetzt
-den Erfolg explizit durch `handoff_transport_error`, mit `received_at=null` und
+fragt weder Satelliten noch HA-States ab. Ein Fehler beim **Quellabruf oder dessen
+Validierung** erzeugt lokal `handoff_transport_error`, mit `received_at=null` und
 getrenntem tatsächlichen `observed_failure_at`; er erfindet keinen Satellitenempfang.
+Dieser Fehler ersetzt den Erfolg auf HA nur, wenn auch lokale Veröffentlichung
+und anschließender **Zieltransfer** gelingen. Bei ausgefallenem Zieltransport
+kann sowohl beim Relay als auch beim direkten Push die bisherige HA-Datei stehen
+bleiben. Über denselben unerreichbaren SSH-Weg lässt sich ihre sofortige Ersetzung
+nicht garantieren. Scheitert die Rückbestätigung, kann die atomare Ersetzung
+bereits erfolgt sein: Der Ausgang bleibt unbestätigt, nicht nachweislich ungeschrieben.
 Die ursprünglichen Satellitenreceipts bleiben auch bei wiederholtem Transfer gleich.
 Der Relayhost prüft Struktur, Standort und innere Zell-/Empfangskonsistenz,
 entscheidet aber nicht über die Verfügbarkeit anhand seiner eigenen Uhr.
@@ -277,6 +286,18 @@ nicht zum synthetischen Transportfehler umgeschrieben. Erst HA prüft sie gegen
 seine Uhr; bis zum tatsächlichen Empfangszeitpunkt bleibt sie dort unverfügbar.
 Es gibt keine neue Zukunftstoleranz und keine künstlich aktualisierte Frische.
 Unlesbare oder inkonsistente Eingaben bleiben explizite Relayfehler.
+
+Ein erfolgreicher Dateiabruf ist umgekehrt kein Nachweis eines gesunden Collectors:
+Auch nach dessen Stopp oder einem Fehler vor lokaler Veröffentlichung kann eine
+alte Datei noch lesbar sein. HA erhält durch erneute Zustellung keine neue Frische.
+Es gelten weiter die unveränderten Grenzen von höchstens 30 Minuten für die
+ursprüngliche Receipt und das vollständige Zellenende sowie der Zeitbezug der
+ausgewerteten GHI-Probe. Die verbleibende Nutzbarkeit beginnt nicht beim
+Transferfehler neu. Ein noch zulässiger zurückgebliebener Erfolg kann bei sonst
+erfüllten Gates die erste unveränderliche Viertelstundenprobe liefern; eine
+spätere Fehlerzustellung schreibt diese nicht rückwirkend um. Es gibt keinen
+neuen Lernfilter, Retry oder Watchdog. Die [R6-Transportprüfung](../entwicklung/mtg-r6-transferpruefung.md)
+grenzt Quell-/Zielausfall und unbestätigte Zustellung mit lokalen Verhaltenstests ab.
 
 Einen freigegebenen lokalen Dienst beaufsichtigen lassen. Status, Alter,
 Archivwachstum und verbleibenden Platz beobachten; ein Kapazitätsstopp bleibt
