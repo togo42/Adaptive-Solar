@@ -1666,6 +1666,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         now = datetime.now(UTC)
         self._prune(now)
         observations = self._observations(now)
+        power_history_diagnostics = deepcopy(self._power_history.diagnostics)
         mtg_input = self._mtg_stage_input(now) if self._mtg_enabled else None
         raw_state_snapshot = self._raw_state_snapshot(now) if self.export.enabled else None
         observation_sources = []
@@ -1761,11 +1762,19 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             alignment = {}
             targets = {}
             resources = dict(self.resource_diagnostics)
+            if self.site.power_nowcast_window_minutes:
+                resources["power_observation_history"] = power_history_diagnostics
             started = perf_counter()
             samples = join_training(
                 archive, intervals, diagnostics=alignment, as_of=now,
-                shading=shading, output_caps=output_caps, rejection_details=targets,
+                output_caps=output_caps, rejection_details=targets,
             )
+            # Do not preselect historical phases against today's live table.
+            # ResidualLearner first fixes regimes/chronological blocks, then
+            # selects each training phase from its own available originals.
+            # Endpoint joining still requires compatible factors within the
+            # actually integrated archived support. Prediction guards enforce
+            # compatibility with the currently published shaded baseline.
             resources["join_seconds"] = max(0.0, perf_counter() - started)
             resources["accepted_unique_measured_hours"] = {
                 inv_id: values.get("accepted_unique_measured_seconds", 0) / 3600

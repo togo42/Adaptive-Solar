@@ -12,7 +12,9 @@ Tabelle ist kein Nachweis eines Forecastvorsprungs. Dafür bleibt
 ## 1. Zweck
 
 Der neue [MTG-MVP](mtg-schattenlernen.md) ergänzt diese historische
-Roh-GHI-Spezifikation um einen separat gebundenen DC-Aufnahmepfad. Er erhält
+Roh-GHI-Spezifikation um einen je Eintrag separat gebundenen AC-/DC-Aufnahmepfad.
+Seine Ausgangsleistung muss denselben physischen Messpunkt wie der Energiezähler
+betreffen; AC- und DC-Stufen behalten ihre jeweilige Physik und Ausgangskappe. Er erhält
 Viertelstundenzählung, Freigabe, Retention und Drift; korrigierte GHI erreicht
 Gate und P0/P1 gemeinsam. Kurzfristige Satellitenfrische ist keine Bedingung
 für die weitere Anwendung eines schon freigegebenen langlebigen Profils.

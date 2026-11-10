@@ -105,14 +105,38 @@ def test_serialization_roundtrip_and_corrupt_payload_fallback(corrupt):
 def test_dst_transitions_preserve_utc_quarter_hour_and_solar_position():
     zone = ZoneInfo("Europe/Berlin")
     cfg = SiteConfig(52, 13, "Europe/Berlin", (StringConfig("s", "i", 5, 30, 180),), (InverterConfig("i", 5),))
-    # Spring forward: 2026-03-29 01:45 CET -> 03:00 CEST.
-    spring_before = datetime(2026, 3, 29, 9, 14, tzinfo=zone)
-    spring_after = datetime(2026, 3, 29, 9, 16, tzinfo=zone)
-    assert utc_quarter_hour(spring_before) == datetime(2026, 3, 29, 7, 0, tzinfo=UTC)
-    assert utc_quarter_hour(spring_after) == datetime(2026, 3, 29, 7, 15, tzinfo=UTC)
+    # Spring forward: 01:50 CET -> 03:10 CEST spans only 20 real minutes.
+    spring_before = datetime(2026, 3, 29, 1, 50, tzinfo=zone)
+    spring_after = datetime(2026, 3, 29, 3, 10, tzinfo=zone)
+    assert spring_before.utcoffset() == timedelta(hours=1)
+    assert spring_after.utcoffset() == timedelta(hours=2)
+    assert spring_after.astimezone(UTC) - spring_before.astimezone(UTC) == timedelta(minutes=20)
+    assert utc_quarter_hour(spring_before) == datetime(2026, 3, 29, 0, 45, tzinfo=UTC)
+    assert utc_quarter_hour(spring_after) == datetime(2026, 3, 29, 1, 0, tzinfo=UTC)
+    # Real pvlib geometry must depend on the instant, not the skipped wall hour.
+    spring_suns = []
+    night_table = BeamShadeTable()
+    for local, utc in ((spring_before, datetime(2026, 3, 29, 0, 50, tzinfo=UTC)),
+                       (spring_after, datetime(2026, 3, 29, 1, 10, tzinfo=UTC))):
+        sun = solar_position(cfg, local)
+        assert sun == solar_position(cfg, utc)
+        assert -32 < sun.elevation_deg < -28
+        assert shade_bin(sun.azimuth_deg, sun.elevation_deg) is None
+        assert not night_table.record("i", sun.azimuth_deg, sun.elevation_deg, local, .55, as_of=spring_after)
+        spring_suns.append(sun)
+    assert 0 < spring_suns[1].elevation_deg - spring_suns[0].elevation_deg < 2
+    assert 0 < spring_suns[1].azimuth_deg - spring_suns[0].azimuth_deg < 6
+    assert night_table.filled_bins("i", as_of=spring_after) == 0
+    # Preserve the separate daylight quarter-hour boundary coverage after DST.
+    daylight_before = datetime(2026, 3, 29, 9, 14, tzinfo=zone)
+    daylight_after = datetime(2026, 3, 29, 9, 16, tzinfo=zone)
+    assert utc_quarter_hour(daylight_before) == datetime(2026, 3, 29, 7, 0, tzinfo=UTC)
+    assert utc_quarter_hour(daylight_after) == datetime(2026, 3, 29, 7, 15, tzinfo=UTC)
     # Fall back: 2026-10-25 02:10 fold=0 (CEST) vs fold=1 (CET) are distinct UTC quarter-hours.
     fall_first = datetime(2026, 10, 25, 2, 10, tzinfo=zone, fold=0)
     fall_second = datetime(2026, 10, 25, 2, 10, tzinfo=zone, fold=1)
+    assert utc_quarter_hour(fall_first) == datetime(2026, 10, 25, 0, 0, tzinfo=UTC)
+    assert utc_quarter_hour(fall_second) == datetime(2026, 10, 25, 1, 0, tzinfo=UTC)
     assert utc_quarter_hour(fall_first) != utc_quarter_hour(fall_second)
     # Daylight hours on both DST transition days map to distinct UTC quarter-hours and solar bins.
     table = BeamShadeTable()

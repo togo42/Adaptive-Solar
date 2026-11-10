@@ -153,6 +153,17 @@ Fehlt eine Stufe im übergebenen aktuellen Phasenmapping, werden auch ihre
 gespeicherten Berichte und ihre alte Phasenidentität verworfen. Explizit aktuelle
 Kontrollentscheidungen bleiben unabhängig davon für den Prognosekern sichtbar.
 
+Im lokalen Build 0.2.25 zeigt
+`resources.power_observation_history.<Stufe>` das gemeinsame Berichtslimit,
+`configured_window_seconds`, Anzahl erhaltener Berichte/Leistungsberichte und
+`retained_power_span_seconds`. `report_limit_truncated` bleibt sichtbar, solange
+ein budgetbedingt verworfener Bericht noch im angeforderten Zeitfenster läge.
+Die gehaltene Zeitspanne ist keine Zusicherung der vom Prognosekern tatsächlich
+als vergleichbar zugelassenen Glättungsstützung. Die konfigurierte Fensterlänge
+begrenzt den Rückblick; sie verspricht weder vollständige zeitliche Abdeckung
+noch 15 Minuten nach einer Begrenzung auf 128 Berichte. Budget und Rechenmodell
+werden durch diese Diagnose nicht verändert. [Quellen- und Aufruferprüfung](../entwicklung/mtg-r4-laufzeitpruefung.md).
+
 Jeder nutzbare Leistungsbericht bekommt eine eigene Momentanreferenz mit
 demselben Wettermodellkohort, GHI-Regime und Lernmodus. Umweltwerte müssen vor
 oder am ursprünglichen Leistungszeitpunkt liegen. Neuere GHI wird niemals

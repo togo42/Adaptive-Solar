@@ -1,6 +1,6 @@
 # Implementierungsvertrag für Adaptive Solar
 
-Stand: 08.11.2026; Quellvertrag des lokalen Builds **0.2.25**, noch kein Marketplace-Release oder Aktivierungsnachweis. **MTG und der native Ganzstück-Teilsupport sind nicht in 0.2.24 enthalten.** Der veröffentlichte und installierte Stand 0.2.24 samt begrenztem Quellen-/Exportnachlauf bleibt in den [Releasehinweisen](../releases/release-0.2.24.md) dokumentiert; dessen vollständige Gesamtabnahme ist offen. Der optionale [Originaldatenexport](../archiv/archive-storage-contract.md) erweitert den Stand 0.2.15. Die aktuelle Implementierung ergänzt [Messkontinuität](measurement-learning.md), [Bias-Shadow](early-bias-shadow.md), [Physik-/Schattenoptionen](physics-learning-options.md), [Fehlerbehandlung/Ressourcen](forecast-resilience.md) und [Vergleichsarchive](model-comparison-archive.md). Anwenderfelder und Abläufe: [Bedienung](../anwendung/bedienung.md). Verhaltenstests: `tests/`; Prognosegüte bleibt gesondert nachzuweisen.
+Stand: 10.11.2026; Quellvertrag des lokalen Builds **0.2.25**, noch kein Marketplace-Release oder Aktivierungsnachweis. **MTG und der native Ganzstück-Teilsupport sind nicht in 0.2.24 enthalten.** Der veröffentlichte und installierte Stand 0.2.24 samt begrenztem Quellen-/Exportnachlauf bleibt in den [Releasehinweisen](../releases/release-0.2.24.md) dokumentiert; dessen vollständige Gesamtabnahme ist offen. Der optionale [Originaldatenexport](../archiv/archive-storage-contract.md) erweitert den Stand 0.2.15. Die aktuelle Implementierung ergänzt [Messkontinuität](measurement-learning.md), [Bias-Shadow](early-bias-shadow.md), [Physik-/Schattenoptionen](physics-learning-options.md), [Fehlerbehandlung/Ressourcen](forecast-resilience.md) und [Vergleichsarchive](model-comparison-archive.md). Anwenderfelder und Abläufe: [Bedienung](../anwendung/bedienung.md). Verhaltenstests: `tests/`; Prognosegüte bleibt gesondert nachzuweisen.
 
 Die unten markierte [Schattenfenster-Diagnose](schattenfenster-diagnose.md) beschreibt
 den veröffentlichten und installierten Vertrag für [0.2.24](../releases/release-0.2.24.md):
@@ -9,14 +9,19 @@ keine vollständige Gesamtabnahme.**
 ML-Runtimeanforderungen und Dependency-Release-URL aus 0.2.23 bleiben unverändert.
 
 **Nur lokaler Build 0.2.25, nicht Release 0.2.24:** [MTG-Schattenlernen](mtg-schattenlernen.md)
-ergänzt ausschließlich den getrennten DC-Aufnahmepfad mit eingefrorener
+ergänzt einen getrennten AC-/DC-Aufnahmepfad je ausgewählter Ausgangsstufe mit eingefrorener
 Korrektur für Clearness und P0/P1, eigener OUTPUT-RAW-/MTG-Persistenz und drei
 pro Ausgabe eingefrorenen Kontrollarmen. Physische `SiteConfig`-Fingerprints und
 ursprüngliche RAW-Historie bleiben unverändert; der zusätzliche feste Store heißt
-`mtg_shade_v1`. Bei aktiver Option wird ausschließlich die gewählte DC-Stufe mit
+`mtg_shade_v1`. Bei aktiver Option wird ausschließlich die gewählte AC- oder DC-Stufe mit
 ihrem MTG-Profil, lokalem GHI-Nowcast, aber ohne übertragene Residual-/Power-
 Nowcastmodelle veröffentlicht. Abschalten stellt den ursprünglichen Pfad wieder
-her. Langfristige Tabellenfreigabe und aktuelle Satellitenfrische bleiben getrennt.
+her. `output_type`, `measurement_boundary` und die vorhandene Stufenphysik bleiben
+bindend: AC behält Wechselrichter-Wirkungsgrad und AC-Kappe, DC seine eigenen
+Ausgangsverluste und DC-Kappe. Die Ausgangsleistung muss denselben Messpunkt wie
+der Energiezähler betreffen; gemeinsam gemessene Strings teilen ein Profil.
+Mehrere Einträge lassen sich jeweils separat aktivieren. Langfristige
+Tabellenfreigabe und aktuelle Satellitenfrische bleiben getrennt.
 Der neue [Nowcast-Shadow](../archiv/satelliten-nowcast-shadow.md) ist nicht live
 verdrahtet. Kurze Messunterbrechungen erhalten im Join/Fit getrennte gültige
 Ganzstücke nach dem [aktuellen Supportnachtrag](measurement-learning.md).
@@ -226,7 +231,27 @@ Der Entwicklungsstand ergänzt einen getrennten
 zusätzlich die Trainingsabdeckung der Merkmale. Der produktive Lerner und seine
 Freigaberegeln bleiben unverändert; ein Kalibrierradius ist kein Korrekturlimit.
 
-`training_quality.alignment.rejection_reasons` trennt `issued_after_target_start`, `target_shorter_than_minimum`, `source_partial_at_issue` und `stale_beam_shade_baseline` (wenn der zur Ausgabezeit archivierte `beam_shade_factor` eines Sonnenstandsfensters einer inkompatiblen Baselinephase angehört, d. h. Wechsel zwischen unverschattet `1,0` und verschattet `< 1,0` oder Abweichung über `SHADE_BASELINE_TOLERANCE = 0,10` gegenüber dem aktuellen Tabellenfaktor; ohne kompatible Trainings- und Validierungsstützung fällt sowohl die Holdout-Bewertung/Kalibrierung als auch `predict` für verschattete Baselines auf `physics_unvalidated_shade_baseline` zurück); mehrere Gründe können dieselbe Zielzelle betreffen. Die unveränderte Mindestdauer von 30 Minuten ist eine Historienanforderung, kein Leakage-Nachweis für kürzere, ansonsten prospektive Wetterzellen.
+`training_quality.alignment.rejection_reasons` trennt `issued_after_target_start`,
+`target_shorter_than_minimum`, `source_partial_at_issue` und
+`stale_beam_shade_baseline`. Der operative Join verwirft ungültige archivierte
+Faktorwerte, filtert aber **nicht gegen die heutige Schattentabelle**. Erst der
+Lerner legt je Regime die chronologischen Blöcke fest und entfernt unvereinbare
+Trainingsphasen gegen den trainingsgebundenen Faktor. Wechsel zwischen `1,0` und
+`<1,0` beziehungsweise Abweichungen über `SHADE_BASELINE_TOLERANCE=0,10` bleiben
+inkompatibel. Holdouts verwenden nur Trainingslabels mit
+`observed_at <= issued_at` und die dann verfügbare Trainingsphase. Unvereinbare
+Holdoutbaselines bleiben als Physikfallback in der Bewertung, nicht als günstig
+entfernte Prüftage; Kalibrierfaktoren bestimmen keine früheren Trainings- oder
+Validierungsentscheidungen. Vorhersage- und Kalibrierstützung für die abschließende
+Baseline bleiben separat geprüft. [Aufrufer-/Endpoint-/Replayvertrag](../entwicklung/mtg-r4-laufzeitpruefung.md#kausaler-joinfit-gesamte-aufruferkette).
+
+Nur die ausdrücklich mit `join_training(..., shading=...)` angeforderte aktuelle
+Diagnoseansicht prüft zusätzlich gegen die übergebene Tabelle und kann dafür
+`stale_beam_shade_baseline` melden. Sie ist kein zulässiger Vorfilter einer
+unabhängigen chronologischen Fitbewertung. Mehrere Gründe können dieselbe
+Zielzelle betreffen. Die unveränderte Mindestdauer von 30 Minuten ist eine
+Historienanforderung, kein Leakage-Nachweis für kürzere, ansonsten prospektive
+Wetterzellen.
 
 HA verbindet vor Zielbeginn bekannte Features erst nach Intervallende mit echten Zählerdifferenzen. Positive Tages-Baselines ohne `source_partial_at_issue` je Zielzelle/Lead-Bin/Regime getrennt archivieren; Tagesenergie-Snapshots bleiben unabhängig. Mitte heißt Origin am nächsten zur festen Binmitte:
 

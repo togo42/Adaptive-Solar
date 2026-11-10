@@ -48,6 +48,15 @@ def validate_mtg_options(value, site: SiteConfig | None = None) -> dict:
     inverter = next((inv for inv in site.inverters if inv.id == clean["inverter_id"]), None)
     if inverter is None or not inverter.energy_entity_id:
         raise ValueError("MTG learning requires a measured AC or DC output stage")
-    if not site.irradiance_entity_id or clean["power_entity_id"] == inverter.energy_entity_id:
+    power = clean["power_entity_id"]
+    if not site.irradiance_entity_id or power in {
+            site.irradiance_entity_id, site.temperature_entity_id, site.wind_entity_id,
+            inverter.energy_entity_id}:
         raise ValueError("MTG learning needs distinct irradiance, output power and energy")
+    if any(power in (other.power_entity_id, other.energy_entity_id)
+           for other in site.inverters if other.id != inverter.id):
+        raise ValueError("MTG output power cannot use another output stage's measurement entity")
+    if any(power in (other.curtailed_entity_id, other.measurement_valid_entity_id)
+           for other in site.inverters):
+        raise ValueError("MTG output power cannot use a control or validity entity")
     return clean

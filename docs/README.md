@@ -95,6 +95,9 @@ privaten Archivhost voraus; die Prognoseintegration benötigt diesen Host nicht.
 - [Fehlerfamilien prüfen](entwicklung/review-fehlerfamilien.md): gemeinsame Nachprüfung, Inventur der Schreibwege und Grenzen fokussierter Reviews.
 - [MTG-Reviewkorrekturen](entwicklung/mtg-review-korrekturen.md): bestätigte Fehler, native Gegenbeweise und erhaltene Verfügbarkeitsverträge des lokalen Builds 0.2.25; keine neue Serienabnahme.
 - [MTG-Lernzeitprüfung](entwicklung/mtg-lernzeit-pruefung.md): trainingsgebundene Schattenphasen, kausale Holdouts und abgegrenzte Zellmittel-/Nowcasttests.
+- [R4-DST-Prüfung](entwicklung/mtg-r4-dst-pruefung.md): echte SPA-Nachbartage, widerlegter Indexbefund und verstärkte Frühjahrslückenprüfung.
+- [R4-Reviewauditfehler](entwicklung/mtg-r4-reviewaudit.md): belegte Kapazitäts-/Transportfehler, unverändert strikte Ablehnung und keine automatische Wiederholung.
+- [R4-Quellen- und Lernzeitprüfung](entwicklung/mtg-r4-laufzeitpruefung.md): getrennte Quellen-/Modellierungsgrenzen, tatsächliche Historienstützung, MTG-Rollenbindung und kausale Join-/Fit-Aufrufer.
 - [Grok-Befunde unabhängig geprüft](entwicklung/grok-befundpruefung-20261103.md): vollständige Zuordnung von 41 Meldungen zu 35 Themen mit Primärbelegen und Prüfgrenzen.
 - [Korrekturen der offenen Grok-Themen](entwicklung/grok-befundkorrekturen-20261103.md): Umsetzung der bestätigten und eingeschränkt bestätigten Teilprobleme mit Regressionen und Nachweisgrenzen.
 - [Vergleichsaufnahme](entwicklung/benchmark-aufnahme.md): Recorder-Istwerte und Referenzprognosen.

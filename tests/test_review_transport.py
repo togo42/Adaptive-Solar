@@ -136,6 +136,11 @@ if mode != "missing_updates":
         if mode == "foreign_session":
             params["sessionId"] = "00000000-0000-0000-0000-000000000000"
         rows.append({"timestamp": 1792886400000, "method": "session/update", "params": params})
+    if mode == "retry_state":
+        rows.append({"timestamp": 1792886400001, "method": "_x.ai/session/update",
+                     "params": {"sessionId": session, "update": {"sessionUpdate": "retry_state", "type": "retrying",
+                                "attempt": 1, "max_retries": 15, "error_type": "http",
+                                "reason": "Synthetic response decode failure"}}})
     if mode == "compaction":
         for kind in ("auto_compact_started", "compaction_checkpoint", "auto_compact_completed"):
             rows.append({"timestamp": 1792886400001, "method": "_x.ai/session/update",
@@ -555,6 +560,29 @@ def test_partition_plan_and_full_workspace_stay_frozen_through_closeout(partitio
     assert reason in receipt["error"]
 
 
+@pytest.mark.parametrize("mode", ["fail", "retry_state"])
+def test_partition_cli_or_native_retry_failure_stays_bound_without_automatic_rerun(partition_workspace, mode):
+    workspace, manifest, path, files = partition_workspace
+    root, _ = workspace
+    run, receipt, output = run_fake(workspace, mode, transport="single", extra=partition_args(path))
+    assert run.returncode != 0 and receipt["status"] == "failed"
+    assert receipt["scope"] == "partition" and receipt["workspace_files"] == files
+    assert receipt["partition_receipt"]["manifest_sha256"] == review.digest(path.read_bytes())
+    assert receipt["partition_receipt"]["selected_files"] == manifest["partitions"][0]["files"]
+    assert receipt["files"] == {name: files[name] for name in manifest["partitions"][0]["files"]}
+    assert len(receipt["calls"]) == 1 and not (output / "review.json").exists()
+    assert "context_audit" not in receipt
+    if mode == "retry_state":
+        assert receipt["calls"][0]["returncode"] == 0
+        assert receipt["error"] == "Context audit has an unknown event type or method"
+    else:
+        assert receipt["calls"][0]["returncode"] == 7
+    calls = [json.loads(line) for line in (root / "reviews/private/cli-calls.jsonl").read_text().splitlines()]
+    assert len(calls) == 2 and calls[0] == ["--version"]
+    assert calls[1] == receipt["calls"][0]["argv"][1:]
+    assert review.snapshot() == files
+
+
 def test_partition_full_payload_budget_still_fails_without_omissions_or_cli(partition_workspace):
     workspace, manifest, path, _ = partition_workspace
     root, _ = workspace
@@ -908,6 +936,39 @@ def test_tools_and_unknown_update_types_are_rejected(context_updates, kind):
     write([user_update(), {"sessionUpdate": kind}])
     with pytest.raises(ValueError, match="forbidden tool call|unknown event type"):
         review.audit_context(session, [b"prompt"], grok_home=home)
+
+
+@pytest.mark.parametrize("retry_update", [
+    {"sessionUpdate": "retry_state", "type": "retrying", "attempt": 1, "max_retries": 15,
+     "error_type": "http", "reason": "reqwest error stream: Transport error: error decoding response body"},
+    {"sessionUpdate": "retry_state", "type": "retrying", "attempt": 1, "max_retries": 3,
+     "error_type": "api", "reason": "Synthetic API error (status 500 Internal Server Error): at capacity"},
+    {"sessionUpdate": "retry_state", "type": "failed", "error_type": "api",
+     "message": "Synthetic API error (status 500 Internal Server Error): at capacity"},
+], ids=["http-response-decode", "api-retrying", "api-failed"])
+@pytest.mark.parametrize("position", [0, 2, 3, 5], ids=["startup", "after-user", "after-output", "after-completion"])
+def test_retry_state_never_becomes_harmless_startup_metadata(context_updates, retry_update, position):
+    """An otherwise complete successful turn cannot conceal a native retry."""
+    home, session, write = context_updates
+    final = {"verdict": "mergeable", "findings": [], "summary": "Synthetic retry rejection only."}
+    completion = completed_update()
+    completion["usage"] = {"modelCalls": 1, "numTurns": 1, "modelUsage": {"grok-4.7-build": {"modelCalls": 1}}}
+    path = write([{"sessionUpdate": "current_mode_update", "currentModeId": "plan"}, user_update(),
+                  {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "Synthetic thought"}},
+                  {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": json.dumps(final)}},
+                  completion], complete=False)
+    path.with_name("summary.json").write_text(json.dumps({"current_model_id": "grok-4.7", "reasoning_effort": "high"}))
+    valid = review.audit_context(session, [b"prompt"], grok_home=home, require_identity=True, expected_review=final)
+    assert valid["turn_completed_count"] == 1
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows.insert(position, {"timestamp": 1792886400000, "method": "_x.ai/session/update",
+                           "params": {"sessionId": session, "update": retry_update,
+                                      "_meta": {"eventId": f"{session}-3", "agentTimestampMs": 1792886400000}}})
+    data = "".join(json.dumps(row) + "\n" for row in rows).encode()
+    path.write_bytes(data)
+    with pytest.raises(ValueError, match="^Context audit has an unknown event type or method$"):
+        review.audit_context(session, [b"prompt"], grok_home=home, require_identity=True, expected_review=final)
+    assert path.read_bytes() == data
 
 
 def test_unknown_method_cannot_masquerade_as_known_update(context_updates):

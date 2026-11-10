@@ -252,3 +252,40 @@ Strings an einem gemeinsamen Messausgang teilen weiterhin ein Profil. Kein
 Import fremder Endtabellen, keine numerische Gate-Aufweichung und kein neuer Fit
 der eingefrorenen Satellitenkorrektur. Native lokale Tests, produktive Aktivierung
 und empirische Prognosegüte bleiben getrennte Nachweise.
+
+## 8. R4: weitere Aufruferkorrektur und erhaltene Modellierungsgrenzen
+
+Die R4-Serie auf `f8c9cd331c878a93b8b685f29e195e776885ace2` bleibt
+**blocked_series**: zehn Findings aus sieben gültigen nativen Teilprüfungen und
+zwei zusätzliche Auditfehler. Weder lokale Gegenbeweise noch die folgenden
+Korrekturen schreiben dieses Originalurteil um.
+
+| Partition / ID | Fachliche Einordnung und Konsequenz |
+| --- | --- |
+| production / AS-001 | Unsichere Wiederveröffentlichung gehaltener Integralwerte ist eine reale, schon dokumentierte Quellenvertragsgrenze. Kein universeller Integratorfix und kein Schutz durch bloße Kappen behauptet. Gültige native Nullberichte werden nicht durch ein neues Wertwechselgate ausgesperrt; unbekannte/gepufferte Quellen benötigen gesicherten externen Resync. Punktuelles MTG-Lernen bleibt vom Energie-Stundenlabel getrennt. |
+| production / AS-002 | Höchstens 128 Originalberichte einschließlich Umweltwerten sind der bestehende Ressourcenvertrag, keine Zusage vollständiger 15-Minuten-Stützung. Fehlende Kürzungstransparenz wird durch Budget-/Leistungszeitspannen-Diagnosen ergänzt; Gewichte, Berichtslimit und Modell bleiben unverändert. |
+| production / AS-003 | Der kompakte Lernvektor konditioniert nicht auf Wetterempfangsalter/Cachezustand. Das bleibt eine dokumentierte Modellierungsgrenze, keine bestätigte Zukunftsleakage oder behauptete Biasfreiheit. Ursprünglicher Wetterempfang und degradierte operative Ausgaben bleiben sichtbar; kein nachträgliches Entfernen ungünstiger Ausgaben aus Benchmarks oder stiller Featureumbau. |
+| tests-2 / AS-001 | Der behauptete Indexfehler ist mit echtem pvlib für alle sechs parametrisierten Fälle widerlegt: der vollständige Helfer erzeugt drei Nachbartage, `[1]` ist jeweils vorhanden. Der Einfenster-Mock beschreibt einen anderen Fall. Keine vorsorgliche Änderung gültiger Dämpfungsphysik oder der bestehenden Tests. |
+| tests-2 / AS-002 | Die frühere Tageslicht-Viertelstundengrenze belegte nicht den Frühjahrssprung. Echte 01:50-CET-/03:10-CEST-Zeitpunkte, UTC-Dauer/-Quartale, SPA-Nachtgeometrie und Aufnahmeablehnung ergänzen die erhaltene Tageslicht-/Herbstabdeckung. [Nachweise](mtg-r4-dst-pruefung.md). |
+| documentation / AS-001/002/004 | Verbliebene DC-only-Verweise sind auf die tatsächlich gemessene AC-/DC-Stufe samt jeweiliger Effizienz/Verlusten/Kappe berichtigt. Die physische SQLite-Obergrenze ist insgesamt 136 MiB bei 64 MiB logischem Ereignislimit, nicht 64+136 MiB; das Datei-plus-Journal-Budget bleibt 272 MiB+64 KiB. |
+| documentation / AS-003, zusätzlicher Pipelinebefund | Nicht bloß eine Textabweichung: Der Coordinator filterte den Joinbestand schon gegen seine heutige Schattentabelle vor dem kausalen Lerner. Dieser operative Vorfilter entfällt. Regime-/Blockgrenzen und Trainingsphase werden weiterhin im Lerner bestimmt; Endpointfenster behalten ihre archivierte Phasenkonsistenz. Direkter `shading=`-Join bleibt eine ausdrücklich aktuelle Diagnose, keine unabhängige Fitbewertung. |
+| learning-interfaces / AS-001 | Aktivierte separate MTG-Ausgangsbindungen dürfen keine Leistungs-/Energiemessung anderer konfigurierter Stufen oder bekannte Umwelt-/Kontrollrollen verwenden. Eigene Ausgangsleistung und echte separate Outputbindung bleiben zulässig; RAW-Fingerprints unverändert. |
+
+Die [Quellen- und Aufruferprüfung](mtg-r4-laufzeitpruefung.md) trennt diese
+Entscheidungen und prüft Coordinator → Join → Fit → Originalexport → Replay auch
+für verschobene Endpointfenster. Zehn Pipelinefälle reproduzieren den alten
+Gegenwartsfilter; lokale erfolgreiche Tests sind weiterhin keine Produktiv- oder
+Prognosegüteabnahme.
+
+Die zwei fehlenden Reviews sind getrennte Transportprobleme: einmal HTTP500
+„at capacity“ ohne erfolgreichen Abschluss, einmal ein natives `retry_state`
+nach Benutzerbytes mit Responsebody-Dekodierfehler. Es gibt keinen belegten
+Credential-/Quota-/Invalid-model-Fehler. Der Parser bleibt strikt; weder ein
+späteres `end_turn` noch Modellidentität allein heilt den fehlerhaften Stream.
+[Originaldiagnose und Ablehnungsregressionen](mtg-r4-reviewaudit.md).
+
+Keine der Quellen-/Modellierungsgrenzen wird durch zusätzliche Messlücken-
+Wartefristen, künstliche Frische oder erfundene Energie gelöst. Der technische
+MTG-Start benötigt weiterhin keine lückenlosen Stunden/Tage oder statistische
+30-Tage-Prognoseabnahme; tatsächliche Software-/Transport- und Betriebsnachweise
+bleiben davon getrennt erforderlich.

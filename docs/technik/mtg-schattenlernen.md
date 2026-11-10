@@ -58,6 +58,15 @@ alten globalen `power_entity_id` umzubinden. Die konfigurierte AC-/DC-Physik,
 Effizienz und gemeinsame Ausgangskappe bleiben maßgeblich; aus einer AC-Stufe
 wird durch MTG keine DC-Stufe.
 
+Aktivierte Optionen dürfen keine bereits als Leistung/Energie einer anderen
+Stufe oder als Umwelt-, Kontroll- oder Gültigkeitsquelle bekannte Entität als
+MTG-Ausgangsleistung verwenden. Die eigene Ausgangsleistung bleibt zulässig.
+Das erkennt deklarierte Rollenkonflikte innerhalb der übergebenen `SiteConfig`,
+bescheinigt aber nicht die physische Herkunft beliebiger neuer Sensoren und
+verbietet nicht grundsätzlich unabhängige Vergleichseinträge mit gleicher
+Messquelle. Ein deaktivierter Altbezug kann erhalten bleiben, muss vor erneuter
+Aktivierung aber dieselben Prüfungen bestehen.
+
 ## 2. Einschalten und Rückweg
 
 Im Standortdialog ist `mtg_shade` eine **separate Eintragsoption**, kein Feld

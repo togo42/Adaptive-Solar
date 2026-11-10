@@ -120,9 +120,12 @@ freien Seiten erneut. Es gibt keine Vollkompaktierung je Append. Ein über die
 Zeitbereinigung stark verkleinerter Puffer behält seine freien Seiten für
 spätere Aufnahmen. Die physische Dateigrenze wird pro Verbindung durch SQLite
 `max_page_count` auf höchstens `2 × max_bytes + 8 MiB` begrenzt, abgerundet auf
-ganze Datenbankseiten. Bei den Voreinstellungen sind das **136 MiB** zusätzlich
-zur logischen Nutzdatengrenze von 64 MiB. Das ist eine harte Kapazitätsreserve,
-keine erwartete Dateigröße. Der temporäre Rollbackjournalbedarf wird gesondert
+ganze Datenbankseiten. Bei den Voreinstellungen sind **136 MiB die gesamte
+physische Dateiobergrenze**, nicht ein Zuschlag zur logischen Nutzdatengrenze
+von 64 MiB. Ereignisbytes, Seiten und Indizes liegen innerhalb dieser
+Dateiobergrenze; die 64 MiB begrenzen separat die serialisierten Ereignisbytes.
+Das ist eine harte Kapazitätsreserve, keine erwartete Dateigröße.
+Der temporäre Rollbackjournalbedarf wird gesondert
 mit bis zur Dateigrenze plus 64 KiB Reserve berücksichtigt; insgesamt stehen
 bei den Voreinstellungen **272 MiB plus 64 KiB** als lokales Diskbudget im
 Status. Diese Reserve ist keine gemessene typische Schreibrate.
