@@ -206,6 +206,17 @@ Trainings-/Validierungsschnitt. Erst der Lerner prüft die Unterstützung seiner
 trainingsgebundenen Phase; ein ausdrücklich mit `shading=` angeforderter
 Diagnosejoin darf getrennt die übergebene aktuelle Tabelle prüfen.
 
+**Lokaler R6-Nachtrag vom 11.11.2026, keine Releasefreigabe:** Nur Quellzellen
+mit positivem Schnitt mit dem tatsächlichen Messsupport gehören zur Integration
+und ihrer Ausgabezeit-/Feature-/Regime-/Phasenprüfung. Eine ganz in einer
+zulässigen Zeitstempellücke liegende Zelle trägt weder Werte noch Sperrgründe bei;
+jede noch so kleine positive Überlappung bleibt prüfpflichtig. Die kleinste und
+größte beitragende Schattentransmission müssen zueinander kompatibel sein:
+Spanne höchstens 0,10 mit unveränderter Rundungstoleranz, keine Mischung neutraler
+und verschatteter Baselines. Nur gegen die erste Zelle zu prüfen reicht bei
+drei oder mehr Zellen nicht. Messdeltas, Zeitgewichte, Empfangscutoff und bisherige
+Supportgates bleiben unverändert. [Befund und Gegenproben](../entwicklung/mtg-r6-endpunktpruefung.md).
+
 Der Sonnenazimut wird zyklisch aggregiert: `sun_azimuth_deg` folgt der Richtung
 des zeitgewichteten Sinus-/Kosinusmittels, sodass 359° und 1° nach Norden zeigen.
 Vorhandene Sinus-/Kosinusfeatures behalten ihre zeitgewichteten Mittelwerte;

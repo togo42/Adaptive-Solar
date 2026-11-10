@@ -5,7 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 import json
 import hashlib
@@ -345,9 +345,15 @@ def _endpoint_training(archive, measurement_indexes, existing, as_of, shading, o
                 active_sources.append(source_rows[source_index])
                 source_index += 1
             active_sources = [part for part in active_sources if part[1] > candidate.start]
+            support_ends = [b for _, b in candidate.support]
             forecasts = defaultdict(list)
-            for _, _, source in active_sources:
-                forecasts[source["issued_at"], feature_regime(source["features"])].append(source)
+            for source_start, source_end, source in active_sources:
+                # Ignore cells wholly inside a timestamp gap BEFORE checking
+                # their issue, regime or features. Only positive measured
+                # overlap contributes; binary search avoids a support rescan.
+                position = bisect_right(support_ends, source_start)
+                if position < len(candidate.support) and candidate.support[position][0] < source_end:
+                    forecasts[source["issued_at"], feature_regime(source["features"])].append(source)
             accepted = []
             for (issued_text, regime), relevant in forecasts.items():
                 issued = utc_time(datetime.fromisoformat(issued_text))
@@ -379,7 +385,7 @@ def _endpoint_training(archive, measurement_indexes, existing, as_of, shading, o
                 if feature_regime(features) != regime:
                     continue
                 factors = [source["features"].get("beam_shade_factor", 1.0) for source in relevant]
-                if factors and not all(shade_factors_compatible(factors[0], factor) for factor in factors):
+                if factors and not shade_factors_compatible(min(factors), max(factors)):
                     continue
                 features.update(lead_hours=midpoint_lead_hours(issued, candidate.start, candidate.end),
                                 target_duration_seconds=elapsed,
