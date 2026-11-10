@@ -217,3 +217,38 @@ Original-/Reporterhalt und dasselbe `as_of` bei Archivmaterialisierung und
 Evaluation. Derselbe gemischte Gesamtexport bleibt bei früherem Stichtag
 unzulässig und wird erst mit zulässigem späterem Stichtag lesbar; der Fix
 behauptet keine nachträgliche Einzel-Snapshotselektion.
+
+## 7. R3: Originalurteil erhalten, Fehlerfamilien korrigiert
+
+Auch die dritte Grok-4.7/high-Serie auf
+`93e5815fa596d9042f0b5162e4d6533936ad2635` bleibt historisch
+**blocked_series**: 16 Meldungen aus sieben gültigen nativen Kontextaudits,
+keine Auditfehler oder Compaction. Die folgenden Korrekturen und Gegenbeweise
+vom 10.11.2026 ändern dieses Originalurteil nicht. Ein neuer Gesamtstand
+benötigt eigene Quellen-, Test-, Paket- und Reviewbindungen.
+
+| Fehlerfamilie | Resultierender Vertrag und Regression |
+| --- | --- |
+| RAW-/MTG-Storeerhalt | Beschädigte aktuelle RAW-Schattentabellen sperren den Primary, statt ihn mit einer leeren Tabelle zu überschreiben. Abweichende MTG-Bindungen bleiben auch nach erfolgreichem Setup, verzögertem Save und Close unverändert nur lesend. Zurückschalten auf die ursprüngliche Bindung kann deren Profil wieder laden. |
+| Schattenphasen im Holdout | Regimetrennung und chronologischer Schnitt erfolgen vor dem trainingsgebundenen Schattenfilter. Validierung und Kalibrierung dürfen den Trainingsfilter nicht rückwirkend bestimmen; historische Vorhersagen berücksichtigen die tatsächliche Issue-Verfügbarkeit. [Lernzeitprüfung](mtg-lernzeit-pruefung.md). |
+| Nowcast-Gegenbeweise | Leistung und Teilenergie verwenden veröffentlichte Zellmittel, keine behauptete kontinuierliche Substundenkurve. Neue −300/0/+300-W-Residuen prüfen die GHI-adjustierte Momentanreferenz. Ein echtes Leistungsresiduum wird nicht pauschal unterdrückt; Blend 0,5 und Tau 0,75 h bleiben unverändert. |
+| Dokumentation | First-sample-wins statt späterer Viertelstundenersetzung; gültige positive Wettertupel bleiben gültig; die zwei additiven Diagnosemethoden sind namentlich abgeglichen; 288-Sekunden-Teilstützung bleibt ausdrücklich dem lokalen Build 0.2.25 zugeordnet. Historische 0.2.24-Belege bleiben begrenzt. |
+| Ensembleauswahl | Das deklarierte Quorum wird bereits mit `ceil(expected_members * quorum)` geprüft. Ein ausdrücklich reduziertes Quorum verlangt nicht nachträglich alle Mitglieder. Die Auswahlkennung beschreibt nun genau dieses Quorum statt irreführend vollständige Mitglieder zu behaupten. |
+| Neuester Archivversuch | Sequenzen sind nur innerhalb einer Generation vergleichbar. Gleichzeitige neueste Receipts verschiedener Generationen werden in beiden Replaywegen, Monitor und Satellitenvergleich als mehrdeutig abgewiesen, statt einen stillen Gewinner zu wählen. |
+| SSH-Quellenroute | Quelle und HA-Ziel sind verschiedene Verbindungen. Bestehende explizit eingerichtete Source-Aliase bleiben verwendbar; `--source-ssh-config` erlaubt eine ausdrücklich gewählte Konfiguration einschließlich `/dev/null`. Strikte Hostprüfung und fehlende Agentweiterleitung bleiben erhalten. [Transportgrenze](../archiv/satelliten-nowcast-shadow.md#10-r3-werkzeugnachtrag-empfangsordnung-quorum-und-getrennte-ssh-routen). |
+| Tatsächliche Anwendung und Tageswerte | `mtg_profile` bezeichnet den vorgesehenen Profilpfad, nicht einen Residualfehler. RAW-Fit und tatsächlich angewandtes Modell sind getrennt. Tages-Snapshots und Administratorrestore können die ursprüngliche MTG-Modell-/Stufenbindung erhalten; Altwerte bleiben ausdrücklich unmarkiert, nicht rückwirkend mit heutigen Optionen etikettiert. [Provenienzvertrag](../technik/mtg-tagesprovenienz.md). |
+
+Verhaltenstests stehen insbesondere in `tests/test_mtg_store_provenance_regressions.py`,
+`tests/test_tooling_r3_regressions.py`, `tests/test_learning.py` und
+`tests/test_irradiance.py`. `tests/test_mtg_gap_recovery.py` prüft native
+60-/120-Sekunden-Unterbrechungen, unmittelbaren Wiederanlauf mit frischen gültigen
+Paaren, erhaltene freigegebene Profile und unverfälschte Energiedifferenzen.
+Die punktuelle MTG-Aufnahme benötigt keine lückenlosen Stunden oder Tage; der
+allgemeine 92-%-/288-Sekunden-Energie-Teilsupport ist davon unabhängig.
+
+Der auf alle Solarflächen erweiterte Auftrag verwendet je Eintrag eine gemessene
+AC- oder DC-Ausgangsstufe. Getrennte Einträge behalten eigene Stores und Profile;
+Strings an einem gemeinsamen Messausgang teilen weiterhin ein Profil. Kein
+Import fremder Endtabellen, keine numerische Gate-Aufweichung und kein neuer Fit
+der eingefrorenen Satellitenkorrektur. Native lokale Tests, produktive Aktivierung
+und empirische Prognosegüte bleiben getrennte Nachweise.

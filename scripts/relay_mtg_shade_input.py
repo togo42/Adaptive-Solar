@@ -30,20 +30,26 @@ def _unique(pairs):
     return result
 
 
-def relay(source_host, source_path, target_host, site, output):
+def relay(source_host, source_path, target_host, site, output, *, source_ssh_config=None):
     """Transport failure is explicit, not an indefinitely favorable last success."""
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]{0,253}", source_host):
         raise ValueError("invalid relay source host")
     path = Path(source_path)
     if not path.is_absolute() or ".." in path.parts or ".storage" in path.parts:
         raise ValueError("invalid relay source path")
+    source_options = []
+    if source_ssh_config is not None:
+        config = Path(source_ssh_config)
+        if not config.is_absolute() or ".." in config.parts:
+            raise ValueError("source SSH config must be an absolute path")
+        source_options = ["-F", str(config)]
     code = ("from pathlib import Path; import sys,stat; p=Path(" + repr(str(path)) + "); "
             "assert not any(x.is_symlink() for x in (p,*p.parents)); "
             "s=p.stat(); assert stat.S_ISREG(s.st_mode) and s.st_size<=262144; "
             "sys.stdout.buffer.write(p.read_bytes())")
     status = "ok"
     try:
-        response = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
+        response = subprocess.run(["ssh", *source_options, "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
             "-o", "UpdateHostKeys=no", "-o", "ForwardAgent=no", "-o", "ConnectTimeout=5",
             source_host, "python3 -B -c " + shlex.quote(code)], capture_output=True, timeout=15, check=False)
         if response.returncode or len(response.stdout) > 262144:
@@ -63,9 +69,11 @@ def relay(source_host, source_path, target_host, site, output):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source-ssh", required=True)
+    parser.add_argument("--source-ssh", required=True, help="Existing source route/alias; uses user SSH config by default")
+    parser.add_argument("--source-ssh-config", type=Path,
+                        help="Explicit absolute source SSH config; /dev/null disables source aliases/proxies")
     parser.add_argument("--source-path", required=True)
-    parser.add_argument("--target-ssh", required=True)
+    parser.add_argument("--target-ssh", required=True, help="Direct target (SSH config disabled); existing keys/known hosts only")
     parser.add_argument("--site-json", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -75,7 +83,8 @@ def main(argv=None):
         site = SiteConfig.from_dict(json.loads(args.site_json.read_bytes()))
         from scripts.replay_paths import validate_output
         validate_output(args.output, Path(args.source_path), (args.site_json,))
-        status = relay(args.source_ssh, args.source_path, args.target_ssh, site, args.output)
+        status = relay(args.source_ssh, args.source_path, args.target_ssh, site, args.output,
+                       source_ssh_config=args.source_ssh_config)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         print("MTG relay failed; inspect service status.", file=sys.stderr)
         return 2

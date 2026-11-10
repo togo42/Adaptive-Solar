@@ -28,13 +28,43 @@ def config_fingerprints(site: SiteConfig):
     return digest(full, 16), digest(history), digest(shade)
 
 
-def provenance(site: SiteConfig, *, source="forecast_archive"):
+def provenance(site: SiteConfig, *, source="forecast_archive", mtg_shade=None):
     full, history, _ = config_fingerprints(site)
     identity = {"latitude": site.latitude, "longitude": site.longitude, "timezone": site.timezone,
                 "stages": sorted((inv.id, inv.output_type) for inv in site.inverters)}
-    return {"schema": 1, "site_identity": digest(identity), "config_fingerprint": full,
+    result = {"schema": 1, "site_identity": digest(identity), "config_fingerprint": full,
             "history_fingerprint": history, "timezone": site.timezone,
             "output_caps_kw": {inv.id: inv.output_cap_w / 1000 for inv in site.inverters}, "source": source}
+    if mtg_shade is not None:
+        _validate_mtg_provenance(mtg_shade, site)
+        result["mtg_shade"] = deepcopy(mtg_shade)
+    return result
+
+
+def snapshot_model_identity(metadata):
+    """Unmarked originals remain explicitly pre-MTG, not reconstructed RAW issues."""
+    return deepcopy(metadata.get("mtg_shade", {"contract": "pre_mtg_unmarked"}))
+
+
+def _validate_mtg_provenance(value, site):
+    if (not isinstance(value, dict) or set(value) != {
+            "schema", "enabled", "inverter_id", "active_phase", "model_source_sha256", "binding_sha256"}
+            or type(value["schema"]) is not int or value["schema"] != 1
+            or type(value["enabled"]) is not bool):
+        raise ValueError("invalid MTG snapshot provenance")
+    if not value["enabled"]:
+        if (value["active_phase"] != "disabled" or any(value[key] is not None for key in (
+                "inverter_id", "model_source_sha256", "binding_sha256"))):
+            raise ValueError("invalid disabled MTG snapshot provenance")
+        return
+    if (not isinstance(value["inverter_id"], str)
+            or value["inverter_id"] not in {inv.id for inv in site.inverters}
+            or value["active_phase"] not in {"output_mtg", "original_raw_error_fallback"}):
+        raise ValueError("invalid active MTG snapshot provenance")
+    for key in ("model_source_sha256", "binding_sha256"):
+        sha = value[key]
+        if not isinstance(sha, str) or len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            raise ValueError("invalid MTG snapshot binding")
 
 
 def make_snapshot(result, start, end, site: SiteConfig):
@@ -81,12 +111,14 @@ def validate_snapshot(day, snapshot, metadata, site: SiteConfig, *, strict_curve
             or not isinstance(snapshot, dict) or set(snapshot) not in (
                 {"issued_at", "energies"}, {"issued_at", "energies", "forecast"})
             or not isinstance(metadata, dict) or type(metadata.get("schema")) is not int or metadata["schema"] != 1
-            or set(metadata) != {"schema", "site_identity", "config_fingerprint", "history_fingerprint",
-                                 "timezone", "output_caps_kw", "source"}
+            or set(metadata) - {"mtg_shade"} != {"schema", "site_identity", "config_fingerprint", "history_fingerprint",
+                                                "timezone", "output_caps_kw", "source"}
             or metadata.get("timezone") != site.timezone
             or metadata.get("site_identity") != provenance(site)["site_identity"]
             or metadata.get("source") not in {"forecast_archive", "operator_restore"}):
         raise ValueError("invalid snapshot provenance")
+    if "mtg_shade" in metadata:
+        _validate_mtg_provenance(metadata["mtg_shade"], site)
     for key, length in (("config_fingerprint", 16), ("history_fingerprint", 64)):
         value = metadata.get(key)
         if not isinstance(value, str) or len(value) != length or any(c not in "0123456789abcdef" for c in value):

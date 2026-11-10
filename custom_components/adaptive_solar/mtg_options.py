@@ -1,4 +1,4 @@
-"""Explicit learning-only MTG binding, outside the unchanged physical site."""
+"""Explicit AC/DC MTG learning binding, outside the unchanged physical site."""
 from __future__ import annotations
 
 from pathlib import PurePosixPath
@@ -11,7 +11,7 @@ _FIELDS = {"enabled", "inverter_id", "power_entity_id", "satellite_path"}
 
 
 def validate_mtg_options(value, site: SiteConfig | None = None) -> dict:
-    """Validate an opt-in DC learning source without changing raw fingerprints.
+    """Validate an opt-in measured output source without changing raw fingerprints.
 
     The input is a collector-produced file, not an arbitrary URL or executable.
     Keep it in a dedicated configuration-relative input directory. Disabling
@@ -46,8 +46,8 @@ def validate_mtg_options(value, site: SiteConfig | None = None) -> dict:
     if site is None:
         return clean
     inverter = next((inv for inv in site.inverters if inv.id == clean["inverter_id"]), None)
-    if inverter is None or inverter.output_type != "dc" or not inverter.energy_entity_id:
-        raise ValueError("MTG learning requires a measured DC output stage")
+    if inverter is None or not inverter.energy_entity_id:
+        raise ValueError("MTG learning requires a measured AC or DC output stage")
     if not site.irradiance_entity_id or clean["power_entity_id"] == inverter.energy_entity_id:
         raise ValueError("MTG learning needs distinct irradiance, output power and energy")
     return clean

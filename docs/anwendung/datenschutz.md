@@ -248,7 +248,7 @@ Löschplan aufnehmen: Primary `adaptive_solar.<entry_id>.history_v2`, Vergleichs
 `adaptive_solar.<entry_id>.comparison_v1` und nur lesender Legacy-Key
 `adaptive_solar.<entry_id>`. Falls jemals MTG verwendet wurde, zusätzlich den vierten
 Key `adaptive_solar.<entry_id>.mtg_shade_v1` einschließlich Quellenbindung,
-Fallbackbeginn und DC-Lernproben berücksichtigen; Abschalten löscht ihn nicht.
+Fallbackbeginn und AC-/DC-Lernproben berücksichtigen; Abschalten löscht ihn nicht.
 Auch Recorder-/Backupkopien gehören in den Plan. Beim optionalen Export das eintragsspezifische Pufferverzeichnis,
 externe Originale, eingefrorene Datasets und deren Sicherungskopien berücksichtigen. Keine pauschale Löschung
 von `.storage` und keine direkten Änderungen laufender HA-internen Daten als

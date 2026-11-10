@@ -46,7 +46,8 @@ _SCHEMA = vol.Schema({vol.Required("config_entry_ids"): vol.All(cv.ensure_list, 
 _RESTORE_SCHEMA = vol.Schema({vol.Required("config_entry_id"): cv.string,
                               vol.Required("day"): cv.string,
                               vol.Required("snapshot"): dict,
-                              vol.Required("source_site"): dict})
+                              vol.Required("source_site"): dict,
+                              vol.Optional("source_provenance"): dict})
 
 
 def _validated_forecast(value):
@@ -150,7 +151,8 @@ def async_register_reference_service(hass, owner_entry_id):
                 raise ServiceValidationError("Select a loaded Adaptive Solar entry")
             try:
                 await entry.runtime_data.async_restore_day_start(call.data["day"], call.data["snapshot"],
-                                                                SiteConfig.from_dict(call.data["source_site"]))
+                    SiteConfig.from_dict(call.data["source_site"]),
+                    **({"source_provenance": call.data["source_provenance"]} if "source_provenance" in call.data else {}))
             except (KeyError, TypeError, ValueError, OverflowError) as err:
                 raise ServiceValidationError("Invalid or incompatible original day-start forecast") from err
 

@@ -200,6 +200,24 @@ def _valid_shade_factor(features: Mapping[str, float]) -> float | None:
     return value
 
 
+def _shade_reference(rows: Iterable[TrainingSample]) -> dict[tuple[int, int], float]:
+    """Latest archived phase of this training subset, never of its holdouts."""
+    latest = {}
+    for row in rows:
+        if (s_bin := feature_shade_bin(row.features)) is not None:
+            key = row.issued_at, row.start
+            if s_bin not in latest or key >= latest[s_bin][0]:
+                latest[s_bin] = (key, float(row.features.get("beam_shade_factor", 1.0)))
+    return {s_bin: value for s_bin, (_, value) in latest.items()}
+
+
+def _shade_training_indices(rows: list[TrainingSample], indices: tuple[int, ...]) -> tuple[int, ...]:
+    reference = _shade_reference(rows[index] for index in indices)
+    return tuple(index for index in indices
+                 if (s_bin := feature_shade_bin(rows[index].features)) is None
+                 or shade_factors_compatible(float(rows[index].features.get("beam_shade_factor", 1.0)), reference[s_bin]))
+
+
 def _valid_output_cap(features: Mapping[str, float], configured_cap: float | None = None) -> float | None:
     raw = features.get("output_cap_w")
     if raw is not None:
@@ -358,34 +376,20 @@ class ResidualLearner:
             for row in rows:
                 labels[row.start, row.end].add(row.actual_w)
             rows = [row for row in rows if len(labels[row.start, row.end]) == 1]
-            # Keep only rows compatible with the latest-issued beam_shade_factor in each solar bin.
-            latest_shade_by_bin: dict[tuple[int, int], tuple[tuple[datetime, datetime], float]] = {}
-            for row in rows:
-                s_bin = feature_shade_bin(row.features)
-                if s_bin is not None:
-                    stamp_key = (row.issued_at, row.start)
-                    factor = float(row.features.get("beam_shade_factor", 1.0))
-                    prev = latest_shade_by_bin.get(s_bin)
-                    if prev is None or stamp_key >= prev[0]:
-                        latest_shade_by_bin[s_bin] = (stamp_key, factor)
-            consistent_rows = []
-            for row in rows:
-                s_bin = feature_shade_bin(row.features)
-                factor = float(row.features.get("beam_shade_factor", 1.0))
-                if s_bin is not None and not shade_factors_compatible(factor, latest_shade_by_bin[s_bin][1]):
-                    rejected[inverter] += 1
-                    rejected_regimes[inverter, feature_regime(row.features)] += 1
-                    if diagnostics is not None:
-                        details.setdefault(inverter, RejectionDetails()).add(
-                            row.start, row.end, ["incompatible_shade_baseline"],
-                            issued_at=row.issued_at, regime=feature_regime(row.features) or "unknown")
-                else:
-                    consistent_rows.append(row)
-            rows = consistent_rows
             rows.sort(key=lambda row: (row.start, row.end, row.issued_at))
             self._regime_status[inverter] = {}
+            shade_rejections = []
             for regime in ("nwp", "ghi"):
-                self._fit_regime(inverter, regime, [row for row in rows if feature_regime(row.features) == regime], rejected_regimes[inverter, regime])
+                self._fit_regime(inverter, regime, [row for row in rows if feature_regime(row.features) == regime],
+                                 rejected_regimes[inverter, regime], shade_rejections)
+            for row in shade_rejections:
+                rejected[inverter] += 1
+                if diagnostics is not None:
+                    details.setdefault(inverter, RejectionDetails()).add(
+                        row.start, row.end, ["incompatible_shade_baseline"],
+                        issued_at=row.issued_at, regime=feature_regime(row.features) or "unknown")
+            excluded = {id(row) for row in shade_rejections}
+            rows = [row for row in rows if id(row) not in excluded]
             regimes = self._regime_status[inverter]
             # Flat validation metrics and lead bins belong to ONE explicitly
             # named regime. Prefer active NWP deterministically, then active
@@ -405,7 +409,8 @@ class ResidualLearner:
                 diagnostics[inverter] = details.get(inverter, RejectionDetails()).to_dict()
         return self
 
-    def _fit_regime(self, inverter: str, regime: str, rows: list[TrainingSample], rejected: int) -> None:
+    def _fit_regime(self, inverter: str, regime: str, rows: list[TrainingSample], rejected: int,
+                    shade_rejections: list[TrainingSample]) -> None:
         def day(row: TrainingSample):
             return row.start.astimezone(self.timezone).date()
         dates = sorted({day(row) for row in rows})
@@ -416,7 +421,19 @@ class ResidualLearner:
                   "issues": len(rows), "rejected_rows": rejected,
                   "evidence": "internal_chronological_validation"}
         self._regime_status[inverter][regime] = report
+        def compatible_training(block):
+            indices = set(_shade_training_indices(block, tuple(range(len(block)))))
+            excluded = [row for index, row in enumerate(block) if index not in indices]
+            shade_rejections.extend(excluded)
+            report["rejected_rows"] += len(excluded)
+            return [row for index, row in enumerate(block) if index in indices]
+
         if len(dates) < self.min_days or target_hours < self.min_samples:
+            # No holdout or model exists yet; retain counted cold-start rejects.
+            kept = compatible_training(rows)
+            report.update(target_days=len({day(row) for row in kept}),
+                          unique_intervals=len({(row.start, row.end) for row in kept}),
+                          unique_target_hours=_target_hours(kept), issues=len(kept))
             return
         n_holdout = max(self.min_holdout_days, len(dates) // 5)
         if len(dates) - 2 * n_holdout < 3:
@@ -432,8 +449,12 @@ class ResidualLearner:
         calibration_edge = min(row.start for row in calibration)
         train = [row for row in train if row.end <= validation_edge]
         validation = [row for row in validation if row.end <= calibration_edge]
+        report["purged_boundary_overlap_rows"] = len(rows) - len(train + validation + calibration)
+        # Fix target-day boundaries BEFORE selecting a training phase. Neither
+        # a validation feature nor a calibration feature may remove fit rows.
+        causal_train = train
+        train = compatible_training(train)
         kept = train + validation + calibration
-        report["purged_boundary_overlap_rows"] = len(rows) - len(kept)
         if len(kept) != len(rows):
             report.update(target_days=len({day(row) for row in kept}),
                           unique_intervals=len({(row.start, row.end) for row in kept}),
@@ -445,7 +466,7 @@ class ResidualLearner:
                       validation_end=dates[-n_holdout - 1].isoformat(),
                       calibration_start=calibration_start.isoformat(),
                       calibration_end=dates[-1].isoformat())
-        if any(len({(row.start, row.end) for row in block}) < 12
+        if len({day(row) for row in train}) < 3 or any(len({(row.start, row.end) for row in block}) < 12
                for block in (train, validation, calibration)):
             return
         train_weights = _weights(train)
@@ -456,15 +477,11 @@ class ResidualLearner:
         )
         model.fit([_vector(row.features) for row in train],
                   [row.actual_w - row.baseline_w for row in train], sample_weight=train_weights)
-        full_train_idx = tuple(range(len(train)))
-        max_train_observed = max(row.observed_at for row in train)
+        full_train_idx = _shade_training_indices(causal_train, tuple(range(len(causal_train))))
+        max_train_observed = max(row.observed_at for row in causal_train)
         causal_cache: dict[tuple[int, ...], GradientBoostingRegressor | None] = {full_train_idx: model}
 
-        regime_shade = {
-            b: float(r.features.get("beam_shade_factor", 1.0))
-            for r in kept
-            if (b := feature_shade_bin(r.features)) is not None
-        }
+        regime_shade = _shade_reference(train)
         bin_specs: dict[int, tuple[list[TrainingSample], list[TrainingSample], float | None, float | None, dict[tuple[int, int], float]]] = {}
         for index in range(len(LEAD_BIN_NAMES)):
             bin_rows = [row for row in validation if lead_bin(row.features["lead_hours"]) == index]
@@ -497,7 +514,7 @@ class ResidualLearner:
                 if not v_factors:
                     continue
                 all_factors = t_factors + v_factors
-                ref_factor = v_factors[-1]
+                ref_factor = regime_shade[b]
                 if (
                     max(all_factors) - min(all_factors) <= SHADE_BASELINE_TOLERANCE + 1e-9
                     and all(shade_factors_compatible(f, ref_factor) for f in all_factors)
@@ -505,33 +522,43 @@ class ResidualLearner:
                     validated_shade[b] = ref_factor
             bin_specs[index] = (train_rows, bin_rows, lead_min, lead_max, validated_shade)
 
+        causal_shade_cache = {}
+
         def _is_shade_supported(h: TrainingSample, avail_idx: tuple[int, ...]) -> bool:
             h_bin = lead_bin(h.features["lead_hours"])
-            _, _, _, _, validated_shade = bin_specs[h_bin]
             shade_factor = float(h.features.get("beam_shade_factor", 1.0))
             s_bin = feature_shade_bin(h.features)
+            # Replay each holdout using only the training phase whose labels
+            # were available at ITS issue. Later training phases are not even
+            # allowed to filter this earlier model's input subset.
+            if avail_idx not in causal_shade_cache:
+                causal_shade_cache[avail_idx] = _shade_reference(causal_train[i] for i in avail_idx)
+            reference = causal_shade_cache[avail_idx]
+            if s_bin in reference and not shade_factors_compatible(shade_factor, reference[s_bin]):
+                return False
             if shade_factor < 1.0 - 1e-6:
-                if (
-                    s_bin is None
-                    or s_bin not in validated_shade
-                    or not shade_factors_compatible(shade_factor, validated_shade[s_bin])
-                ):
-                    return False
                 return any(
-                    lead_bin(train[i].features["lead_hours"]) == h_bin
-                    and feature_shade_bin(train[i].features) == s_bin
-                    and shade_factors_compatible(shade_factor, float(train[i].features.get("beam_shade_factor", 1.0)))
+                    lead_bin(causal_train[i].features["lead_hours"]) == h_bin
+                    and feature_shade_bin(causal_train[i].features) == s_bin
+                    and shade_factors_compatible(shade_factor, float(causal_train[i].features.get("beam_shade_factor", 1.0)))
                     for i in avail_idx
                 )
-            if s_bin is not None and s_bin in regime_shade:
-                if not shade_factors_compatible(shade_factor, regime_shade[s_bin]):
-                    return False
             return True
+
+        def _is_final_shade_supported(h: TrainingSample, validated_shade) -> bool:
+            # Calibration describes the final publishable training phase, not
+            # an earlier causal subset or an unvalidated shaded solar window.
+            factor = float(h.features.get("beam_shade_factor", 1.0))
+            s_bin = feature_shade_bin(h.features)
+            if s_bin in regime_shade and not shade_factors_compatible(factor, regime_shade[s_bin]):
+                return False
+            return factor >= 1.0 - 1e-6 or (
+                s_bin in validated_shade and shade_factors_compatible(factor, validated_shade[s_bin]))
 
         def _causal_model(avail_idx: tuple[int, ...]) -> GradientBoostingRegressor | None:
             if avail_idx in causal_cache:
                 return causal_cache[avail_idx]
-            avail_rows = [train[i] for i in avail_idx]
+            avail_rows = [causal_train[i] for i in avail_idx]
             if (len({(r.start, r.end) for r in avail_rows}) < 12
                     or len({day(r) for r in avail_rows}) < 3):
                 causal_cache[avail_idx] = None
@@ -555,9 +582,10 @@ class ResidualLearner:
                 if h.issued_at >= max_train_observed:
                     avail_idx = full_train_idx
                 else:
-                    avail_idx = tuple(i for i, t in enumerate(train) if t.observed_at <= h.issued_at)
+                    avail_idx = _shade_training_indices(causal_train, tuple(
+                        i for i, t in enumerate(causal_train) if t.observed_at <= h.issued_at))
                 h_bin = lead_bin(h.features["lead_hours"])
-                if any(lead_bin(train[i].features["lead_hours"]) == h_bin for i in avail_idx):
+                if any(lead_bin(causal_train[i].features["lead_hours"]) == h_bin for i in avail_idx):
                     by_avail[avail_idx].append(pos)
             for avail_idx, positions in by_avail.items():
                 sub = _causal_model(avail_idx)
@@ -644,12 +672,14 @@ class ResidualLearner:
                 avail_idx = (
                     full_train_idx
                     if row.issued_at >= max_train_observed
-                    else tuple(i for i, t in enumerate(train) if t.observed_at <= row.issued_at)
+                    else _shade_training_indices(causal_train, tuple(
+                        i for i, t in enumerate(causal_train) if t.observed_at <= row.issued_at))
                 )
                 if (
-                    any(lead_bin(train[i].features["lead_hours"]) == index for i in avail_idx)
+                    any(lead_bin(causal_train[i].features["lead_hours"]) == index for i in avail_idx)
                     and _causal_model(avail_idx) is not None
                     and _is_shade_supported(row, avail_idx)
+                    and _is_final_shade_supported(row, validated_shade)
                 ):
                     bin_calibration.append(row)
             calibration_hours = _target_hours(bin_calibration)

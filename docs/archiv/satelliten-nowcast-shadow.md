@@ -495,3 +495,56 @@ Skips. Separat bestehen die zwei unveränderten E-Live-Proben sowie die vier
 unveränderten ursprünglichen IF-002-Importproben in neuen Belegkopien. Ruff und
 scoped Diffprüfung bestanden. Diese Resultate schließen den fokussierten
 unabhängigen E-Nachcheck nicht vorweg.
+
+## 10. R3-Werkzeugnachtrag: Empfangsordnung, Quorum und getrennte SSH-Routen
+
+Die lokale Nachprüfung der R3-Toolingbefunde auf Quellstand `93e5815` bestätigt
+die generationsübergreifenden Auswahlfehler in Replay, MTG-Monitor und
+Satellitenvergleich. Maßgeblich ist der jüngste tatsächliche Empfang bis zum
+Cutoff. Bei gleichem Empfang dürfen Sequenzen nur **innerhalb derselben
+Generation** entscheiden. Verschiedene Generationen mit gleichem Empfang
+werden als mehrdeutig abgewiesen, ebenso widersprüchliche Ereignisse derselben
+Generation/Sequenz oder Gleichstände ohne belegte Generation. Unterschiedliche
+ISO-Zeitzonendarstellungen desselben Zeitpunkts ändern daran nichts. Eine später
+eindeutig empfangene Ausgabe darf
+eine ältere Mehrdeutigkeit ablösen; eine neuere leere/fehlgeschlagene Ausgabe
+erlaubt weiterhin keine Rettung durch einen früheren Erfolg. Der Replay prüft
+dies sowohl bei Forecastauswahl als auch bei EPS-Auswahl vor dem Laden der
+Abhängigkeiten und erneut im reinen Wahrscheinlichkeits-API.
+
+Der behauptete EPS-Quorumbruch ist dagegen am echten Parser-/Physikpfad nicht
+bestätigt: `window_distribution` verlangt bereits
+`ceil(expected_members * quorum)` vollständige Mitgliedspfade. Bei 50 von 51
+IFS-Europe-Mitgliedern wählen Quorum 1.0 und 0.99 deshalb IFS025. Das explizite,
+bereits dokumentierte Quorum 0.98 lässt dagegen die 50er-Kohorte zu und behält
+die Europe-Priorität; Familienmischung und Scores kennzeichnen sie weiterhin
+als `incomplete_cohort`. Diese erlaubte Politik wird nicht stillschweigend
+verschärft. Korrigiert ist die Diagnosekennung: Bei gesenktem Quorum lautet
+`selection=first_quorum_satisfying_in_declared_priority`, bei Quorum 1.0 bleibt
+`first_complete_in_declared_priority` erhalten.
+
+Auch die beiden SSH-Ziele des Relays sind nicht derselbe Host: Die bestehende
+Source-Alias-/Proxyroute und das direkte HA-Transferziel haben unterschiedliche
+Operatorverträge. Ein pauschales `-F /dev/null` am Sourceabruf würde legitime
+vorhandene Zugänge abschalten. Der Standard bleibt daher unverändert:
+`--source-ssh` verwendet die vorhandene Benutzer-/System-SSH-Konfiguration;
+`--target-ssh` bezeichnet weiterhin ein direktes Ziel mit `-F /dev/null`.
+Neu kann der Betreiber mit `--source-ssh-config /absoluter/pfad` ausdrücklich
+eine eigene vertrauenswürdige Sourcekonfiguration binden; mit
+`--source-ssh-config /dev/null` werden dort Aliase/Proxykonfigurationen
+abgeschaltet. Die Datei muss im ausführenden Dienstkonto erreichbar sein;
+relative Pfade und `..` sind nicht erlaubt. Keine automatische Umstellung
+einer installierten Route, kein neuer Zugang und keine Hostkeyannahme.
+`BatchMode=yes`, `StrictHostKeyChecking=yes`, `UpdateHostKeys=no`,
+`ForwardAgent=no` und die Transportzeitgrenzen gelten unabhängig davon.
+Die Sourcekonfiguration ist bewusst vertraute Operator-Eingabe, keine
+Sandbox für fremde `ProxyCommand`-/`Match exec`-Anweisungen. Die zusätzliche
+CLI-Option erfordert keine Änderung der vorhandenen Dienstvorlage.
+
+`tests/test_tooling_r3_regressions.py` prüft diese Grenzen mit synthetischen
+Archiv-/Mess-/Forecastdaten, einschließlich beider Eingabereihenfolgen,
+Sequenzneustart, zulässiger eindeutig neuer Receipts, tatsächlicher
+EPS-Kohorten-/Mischungswerte und gemockter vollständiger Relayübertragung.
+Die Nachprüfung führt keine echte SSH-/HA-Verbindung und keinen Transfer
+an einen Reviewer aus. Sie ist keine neue externe Serienabnahme, produktive
+Quellenfreigabe oder empirische Prognosegüteprüfung.

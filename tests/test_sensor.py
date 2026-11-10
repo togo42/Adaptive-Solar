@@ -63,7 +63,7 @@ async def test_real_ha_entry_setup_entities_energy_provider_and_unload(hass, ena
         qualities = [state for state in entities if state.attributes.get("device_class") == "enum"]
         assert len(qualities) == 1
         assert all(state.state == "physics" for state in qualities)
-        assert all(set(state.attributes["options"]) == {"complete", "mixed", "partial", "degraded", "physics", "curtailed"}
+        assert all(set(state.attributes["options"]) == {"complete", "mixed", "partial", "degraded", "physics", "mtg_profile", "curtailed"}
                    for state in qualities)
         assert all(state.attributes["forecast_scope"] == "available_pv_potential_without_operational_curtailment"
                    for state in powers + energies + qualities)

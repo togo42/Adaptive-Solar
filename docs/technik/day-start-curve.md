@@ -33,6 +33,13 @@ Ein beschaedigter optionaler Kurventeil wird beim Laden isoliert verworfen;
 gueltige Tagessummen und Lernhistorie bleiben erhalten. Explizite Operator-
 Imports lehnen dagegen ungueltige mitgelieferte Kurven ab.
 
+Im lokalen MTG-Build 0.2.25 bindet die separate Provenienz zusätzlich den
+tatsächlich ausgegebenen MTG-Zustand. Alte Snapshots bleiben unmarkiert;
+Modellidentität und Optionswechsel sind von physischer Standortidentität
+getrennt. Der Operatorrestore übernimmt mit optionalem `source_provenance`
+die vollständigen ursprünglichen Metadaten statt heutiger Einstellungen.
+[Feld- und Vergleichsvertrag](mtg-tagesprovenienz.md).
+
 Am Tag-0-Sensor kennzeichnen `forecast_curve_scope: day_start` und
 `forecast_curve_status: available` eine gespeicherte Kurve. `issued_at`
 ist deren originale Ausgabezeit, `forecast_cutoff` der heutige lokale

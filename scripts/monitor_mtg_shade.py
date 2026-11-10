@@ -15,7 +15,7 @@ if __package__ in (None, ""):
 from custom_components.adaptive_solar.core.measurement import MeasurementIndex, blocks, expand_interval
 from custom_components.adaptive_solar.core.models import finite_number
 from custom_components.adaptive_solar.core.replay import timestamp
-from scripts.compare_satellite_nowcast import forecast_events, read_json
+from scripts.compare_satellite_nowcast import forecast_events, latest_received_event, read_json
 from scripts.replay_paths import write_output
 
 ARMS = ("no_profile", "output_raw", "output_mtg")
@@ -105,7 +105,7 @@ def monitor(plan, events, measured):
             continue
         candidates = [event for event in events if timestamp(event["received_at"]) <= cutoff
                       and any(inv["id"] == stage for inv in event["payload"]["site"]["inverters"])]
-        event = max(candidates, key=lambda value: (timestamp(value["received_at"]), value["sequence"]), default=None)
+        event = latest_received_event(candidates)
         row = {**task, "status": "missing_forecast", "arms": {}}
         rows.append(row)
         if event is None:

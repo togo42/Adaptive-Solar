@@ -12,11 +12,11 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, NAME
 from .core.models import MAX_FORECAST_DAYS, MEASUREMENT_BOUNDARIES
-from .snapshots import snapshot_curve
+from .snapshots import snapshot_curve, snapshot_model_identity
 
 PARALLEL_UPDATES = 0
 FORECAST_SCOPE = "available_pv_potential_without_operational_curtailment"
-QUALITY_OPTIONS = ("complete", "mixed", "partial", "degraded", "physics", "curtailed")
+QUALITY_OPTIONS = ("complete", "mixed", "partial", "degraded", "physics", "mtg_profile", "curtailed")
 
 
 
@@ -196,18 +196,22 @@ class AdaptiveSolarSensor(CoordinatorEntity, SensorEntity):
         physics and physics_night accompany night/zero-baseline cells and do not
         cancel residual use in daylight. Explicit daytime fallback reasons do.
         """
-        residual, fallback = False, False
+        residual, fallback, mtg = False, False, False
         result = self.coordinator.data
         inverter_status = result.model_status if result.inverter_status is None else result.inverter_status
         for inv in self._inverters():
             statuses = set(inverter_status.get(inv.id, "physics").split(";")) - {""}
             active = any(status.startswith("residual_") for status in statuses)
+            profile = any(status.startswith("physics_mtg_shade:") for status in statuses)
+            mtg |= profile
             residual |= active
             meaningful = any(point.inverter_id == inv.id and point.baseline_w > 0
                              and point.features.get("sun_elevation_deg", 1) > 0 for point in result.points)
-            fallback |= (not active and meaningful) or any(
+            fallback |= (not active and not profile and meaningful) or any(
                 (status.startswith(("physics_", "physics:")) or "rejected" in status)
-                and status != "physics_night" for status in statuses)
+                and status != "physics_night" and not status.startswith("physics_mtg_shade:") for status in statuses)
+        if mtg:
+            return "mixed" if fallback else "residual_mtg_profile" if residual else "mtg_profile"
         return "mixed" if residual and fallback else "residual" if residual else "physics"
 
     def _learning_horizon(self):
@@ -224,7 +228,7 @@ class AdaptiveSolarSensor(CoordinatorEntity, SensorEntity):
         stages = {}
         for inverter_id in sorted(own):
             report = self.coordinator.learner_status.get(inverter_id, {})
-            regimes = report.get("regimes", {"nwp": report})
+            regimes = {} if report.get("state") == "mtg_profile" else report.get("regimes", {"nwp": report})
             stages[inverter_id] = {
                 "published_statuses": sorted(set(inverter_status.get(inverter_id, "physics").split(";")) - {""}),
                 "validated_lead_support": {
@@ -282,7 +286,7 @@ class AdaptiveSolarSensor(CoordinatorEntity, SensorEntity):
             if not ghi_status.startswith("usable:") and ghi_status != "ignored:low_sun_or_clear_sky":
                 return "degraded", coverage
         application = self._model_application()
-        return "complete" if application == "residual" else application, coverage
+        return "complete" if application in {"residual", "residual_mtg_profile"} else application, coverage
 
     @property
     def native_value(self):
@@ -338,7 +342,12 @@ class AdaptiveSolarSensor(CoordinatorEntity, SensorEntity):
             origin = metadata.get(day) if isinstance(metadata, dict) else None
             if origin is not None:
                 attrs["forecast_provenance"] = origin
-                attrs["forecast_configuration_changed"] = origin["config_fingerprint"] != self.coordinator._fingerprint
+                current = (self.coordinator.forecast_provenance(result)
+                           if hasattr(self.coordinator, "forecast_provenance") else {})
+                attrs["forecast_model_identity"] = snapshot_model_identity(origin)
+                attrs["forecast_configuration_changed"] = (
+                    origin["config_fingerprint"] != self.coordinator._fingerprint
+                    or snapshot_model_identity(origin) != snapshot_model_identity(current))
         if self.kind == "quality":
             now = datetime.now(UTC)
             weather_diagnostics = getattr(self.coordinator.client, "diagnostics", {})

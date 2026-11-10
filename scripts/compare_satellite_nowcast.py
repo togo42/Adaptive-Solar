@@ -316,6 +316,26 @@ def satellite_input_files(args):
     return result
 
 
+def latest_received_event(events):
+    """Reject cross-generation receipt ties; local sequence is not ingest order.
+
+    Kept local to this pinned comparison CLI, also used by the pure monitor.
+    """
+    events = list(events)
+    if not events:
+        return None
+    received = max(timestamp(event["received_at"]) for event in events)
+    tied = [event for event in events if timestamp(event["received_at"]) == received]
+    if len(tied) > 1 and any(not event.get("generation") for event in tied):
+        raise ValueError("Ambiguous latest forecast attempt without generation")
+    if len({event.get("generation") for event in tied}) != 1:
+        raise ValueError("Ambiguous latest forecast attempt across generations")
+    chosen = max(tied, key=lambda event: event["sequence"])
+    if any(event != chosen for event in tied if event["sequence"] == chosen["sequence"]):
+        raise ValueError("Ambiguous latest forecast attempt within generation")
+    return chosen
+
+
 def compare(plan, site, events, attempts, actuals):
     if (plan.get("schema") != PLAN_SCHEMA or not isinstance(plan.get("origins"), list)
             or not 1 <= len(plan["origins"]) <= 4096):
@@ -329,10 +349,7 @@ def compare(plan, site, events, attempts, actuals):
         seen.add((cutoff, inverter))
         windows = future_windows(cutoff, site.timezone)
         known = [event for event in events if timestamp(event["received_at"]) <= cutoff]
-        event = max(known, key=lambda row: (timestamp(row["received_at"]), row["sequence"]), default=None)
-        if event is not None and any(row != event for row in known
-                                     if (row["received_at"], row["sequence"]) == (event["received_at"], event["sequence"])):
-            raise ValueError("Ambiguous latest forecast attempt")
+        event = latest_received_event(known)
         baseline = shadow = None
         diagnostic = {"status": "no_received_baseline", "eligible_baseline": False}
         if event is not None:

@@ -799,6 +799,14 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         )
         shading = (BeamShadeTable.from_dict(stored.get(BEAM_SHADE_STORE_KEY), inverter_ids=set(caps))
                    if shade_compatible else BeamShadeTable())
+        if shade_compatible and BEAM_SHADE_STORE_KEY in stored:
+            value = stored[BEAM_SHADE_STORE_KEY]
+            # The optional parser intentionally cold-starts legacy schemas.
+            # A malformed current/unknown payload must not masquerade as a
+            # writable empty table and erase the original primary on save.
+            legacy_shade = isinstance(value, dict) and type(value.get("schema")) is int and value["schema"] in (1, 2)
+            if not legacy_shade and shading.to_dict() != value:
+                raise ValueError("invalid RAW shade table")
         size = len(archive), len(intervals)
         archive, intervals, part_count, latest = AdaptiveSolarCoordinator._pruned_history(archive, intervals, datetime.now(UTC))
         return _RestoredHistory(archive, intervals, snapshots, origins, shading, part_count, latest,
@@ -821,7 +829,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                     or any(c not in "0123456789abcdef" for c in stored["fingerprint"])):
                 raise ValueError("unrecognized MTG Store")
             if stored["fingerprint"] != self._mtg_fingerprint:
-                return "new_binding", BeamShadeTable(), BeamShadeTable(), None
+                return "binding_mismatch_preserved_read_only", BeamShadeTable(), BeamShadeTable(), None
             tables = []
             for key in ("output_raw", "output_mtg"):
                 value = stored[key]
@@ -842,7 +850,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         else:
             self._mtg_raw_shading, self._mtg_shading = raw, mtg
             self._mtg_fallback_since = fallback
-            self._mtg_store_writable = True
+            self._mtg_store_writable = state in {"new", "restored"}
             self._mtg_storage_status = state
 
     @callback
@@ -1003,7 +1011,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             restored[day], origins[day] = snapshot, origin
         return restored, origins
 
-    async def async_restore_day_start(self, day, snapshot, source_site):
+    async def async_restore_day_start(self, day, snapshot, source_site, source_provenance=None):
         """Explicit operator import of one missing historical issued forecast."""
         if not self._persistence_active or self._closing:
             raise ValueError("entry persistence is not writable")
@@ -1013,7 +1021,14 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         if (not today - timedelta(days=7) <= target <= today
                 or day in self.daily_snapshots or day in self._pending_day_start_imports):
             raise ValueError("only a missing retained historical day may be restored")
-        snapshot, origin = validate_snapshot(day, snapshot, provenance(source_site, source="operator_restore"), self.site)
+        origin = provenance(source_site, source="operator_restore")
+        if source_provenance is not None:
+            # Validate the supplied issue-time identity, not today's MTG option.
+            _, supplied = validate_snapshot(day, snapshot, source_provenance, source_site)
+            if any(supplied[key] != value for key, value in provenance(source_site).items() if key != "source"):
+                raise ValueError("source configuration does not match original provenance")
+            origin = {**supplied, "source": "operator_restore"}
+        snapshot, origin = validate_snapshot(day, snapshot, origin, self.site)
         # Keep proposals out of sensor-visible data while making concurrent
         # scheduled writes include them. Store.async_save logs some disk errors
         # without raising: verify the actual file rather than its memory cache.
@@ -1588,7 +1603,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             "raw_fallback_since": fallback_since, "raw_ghi_fallback_used_for_mtg": False,
             "output_raw_control_learning": "continues_with_existing_gates",
             "profile_selection": "persistent_output_mtg_table_own_release_policy",
-            "configuration": {**self._mtg_options, "scope": "single_dc_output_shade_learning"},
+            "configuration": {**self._mtg_options, "scope": "single_output_shade_learning"},
+            "output_type": inv.output_type, "measurement_boundary": inv.measurement_boundary,
             "storage_status": self._mtg_storage_status,
             "policy": {"satellite_max_age_seconds": MAX_SATELLITE_AGE.total_seconds(),
                        "raw_learning_fallback_seconds": MAX_RAW_FALLBACK.total_seconds()},
@@ -1884,6 +1900,12 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 # in the ordinary unrecorded learning attribute, not RAW state.
                 status[self._mtg_options["inverter_id"]]["mtg_shade"]["windows"] = {
                     name: arm["windows"] for name, arm in mtg_evidence["arms"].items()}
+                if mtg_state is not None:
+                    report = status[self._mtg_options["inverter_id"]]
+                    fit_keys = {"state"} | (set(learner.status.get(self._mtg_options["inverter_id"], {})) if learner else set())
+                    raw_fit = {key: report.pop(key) for key in fit_keys if key in report}
+                    report.update({"state": "mtg_profile", "published_application": "mtg_profile",
+                                   "raw_fit": raw_fit, "raw_fit_applied": False})
             events = []
             if self.export.enabled:
                 try:
@@ -2059,7 +2081,19 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             snapshot = make_snapshot(result, start, end, self.site)
             if snapshot is not None:
                 self.daily_snapshots[day.isoformat()] = snapshot
-                self.daily_snapshot_provenance[day.isoformat()] = provenance(self.site)
+                self.daily_snapshot_provenance[day.isoformat()] = self.forecast_provenance(result)
+
+    def forecast_provenance(self, result):
+        """Bind a real published issue to its MTG application, never infer old issues."""
+        enabled = self._mtg_enabled
+        inverter = self._mtg_options["inverter_id"] if enabled else None
+        statuses = result.inverter_status if result.inverter_status is not None else result.model_status
+        phase = ("output_mtg" if "physics_mtg_shade:output_mtg" in statuses.get(inverter, "").split(";")
+                 else "original_raw_error_fallback") if enabled else "disabled"
+        return provenance(self.site, mtg_shade={
+            "schema": 1, "enabled": enabled, "inverter_id": inverter, "active_phase": phase,
+            "model_source_sha256": MTG_MODEL_SOURCE_SHA256 if enabled else None,
+            "binding_sha256": self._mtg_fingerprint if enabled else None})
 
     def _archive_comparison(self, result) -> None:
         """Archive prospective comparison arms without adding training rows."""

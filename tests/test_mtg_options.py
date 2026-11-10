@@ -41,12 +41,17 @@ def test_invalid_mtg_bindings_fail_closed(change):
         validate_mtg_options({**OPTIONS, **change}, site())
 
 
-def test_requires_dc_and_complete_measured_binding():
+@pytest.mark.parametrize("output_type", ["ac", "dc"])
+def test_requires_complete_measured_binding_for_either_output_type(output_type):
+    physical = site(output_type)
+    assert validate_mtg_options(OPTIONS, physical) == OPTIONS
     with pytest.raises(ValueError):
-        validate_mtg_options(OPTIONS, site("ac"))
+        validate_mtg_options({"enabled": True}, physical)
+    without_energy = physical.to_dict()
+    without_energy["inverters"][0].pop("energy_entity_id")
     with pytest.raises(ValueError):
-        validate_mtg_options({"enabled": True}, site())
-    assert validate_mtg_options({**OPTIONS, "enabled": False}, site("ac")) == {**OPTIONS, "enabled": False}
+        validate_mtg_options(OPTIONS, SiteConfig.from_dict(without_energy))
+    assert validate_mtg_options({**OPTIONS, "enabled": False}, physical) == {**OPTIONS, "enabled": False}
 
 
 async def edit(hass, entry, options):
@@ -63,8 +68,9 @@ async def edit(hass, entry, options):
     return await hass.config_entries.options.async_configure(result["flow_id"], string)
 
 
-async def test_native_flow_enable_disable_and_omission_preserve_raw_site(hass, enable_custom_integrations):
-    physical = site()
+@pytest.mark.parametrize("output_type", ["ac", "dc"])
+async def test_native_flow_enable_disable_and_omission_preserve_raw_site(hass, enable_custom_integrations, output_type):
+    physical = site(output_type)
     before = physical.to_dict()
     fingerprints = config_fingerprints(physical)
     entry = MockConfigEntry(domain="adaptive_solar", data={"site": before})
@@ -74,7 +80,7 @@ async def test_native_flow_enable_disable_and_omission_preserve_raw_site(hass, e
     assert entry.options[CONF_MTG_SHADE] == OPTIONS
     # Site canonicalization can add existing defaults; all fingerprints must remain exact.
     assert config_fingerprints(SiteConfig.from_dict(entry.options["site"])) == fingerprints
-    assert entry.options["site"]["inverters"][0]["power_entity_id"] == "sensor.input_power"
+    assert entry.options["site"]["inverters"][0].get("power_entity_id") == before["inverters"][0].get("power_entity_id")
     await edit(hass, entry, None)
     assert entry.options[CONF_MTG_SHADE] == OPTIONS
     await edit(hass, entry, {**OPTIONS, "enabled": False})

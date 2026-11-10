@@ -401,3 +401,78 @@ def test_validation_clips_predictions_at_output_cap_and_rejects_unachievable_boo
     assert learner.status["wr"]["residual_validation_mae_w"] == pytest.approx(
         learner.status["wr"]["physics_validation_mae_w"]
     )
+
+
+@pytest.mark.parametrize("regime", ["nwp", "ghi"])
+@pytest.mark.parametrize("training_factor,calibration_factor", [(1.0, 0.5), (0.5, 1.0)])
+def test_calibration_shade_cannot_change_training_or_validation_activation(regime, training_factor, calibration_factor):
+    rows = [replace(row, features={**row.features, "beam_shade_factor": training_factor})
+            for row in status_regime_rows(regime)]
+    cutoff = EPOCH + timedelta(days=50)
+    clean = ResidualLearner().fit(rows, cutoff)
+    changed = [replace(row, features={**row.features, "beam_shade_factor": calibration_factor})
+               if row.start >= EPOCH + timedelta(days=40) else row for row in rows]
+    learner = ResidualLearner().fit(changed, cutoff)
+    report = learner.status["wr"]["regimes"][regime]
+    original = clean.status["wr"]["regimes"][regime]
+    assert report["state"] == original["state"] == "active"
+    for name in ("train_end", "validation_start", "validation_end", "calibration_start",
+                 "physics_validation_mae_w", "residual_validation_mae_w", "validation_daily_win_fraction"):
+        assert report[name] == original[name]
+    assert report["lead_bins"]["0-6h"]["calibration_target_hours"] == 0
+    target = status_regime_rows(regime, first=50, count=1)[0]
+    target = replace(target, features={**target.features, "beam_shade_factor": training_factor})
+    prediction = learner.predict("wr", target.features, target.baseline_w, 2000)
+    assert prediction.power_w == clean.predict("wr", target.features, target.baseline_w, 2000).power_w
+    assert prediction.status == "residual_no_uncertainty"
+    shaded = {**target.features, "beam_shade_factor": calibration_factor}
+    assert learner.predict("wr", shaded, target.baseline_w, 2000).status == "physics_unvalidated_shade_baseline"
+
+
+def test_later_validation_shade_does_not_erase_earlier_validation_support():
+    rows = synthetic_days()
+    changed = [replace(row, features={**row.features, "beam_shade_factor": 0.5})
+               if EPOCH + timedelta(days=35) <= row.start < EPOCH + timedelta(days=40)
+               else row for row in rows]
+    report = ResidualLearner().fit(changed, EPOCH + timedelta(days=50)).status["wr"]
+    assert report["state"] == "rejected_validation"
+    assert report["validation_start"] == (EPOCH + timedelta(days=30)).date().isoformat()
+    # The first five days keep their genuine unshaded-training residuals. The
+    # five changed-phase days fall back, not filter the independent test away.
+    assert report["validation_daily_win_fraction"] == 0.5
+    assert report["residual_validation_mae_w"] < report["physics_validation_mae_w"] * 0.6
+
+
+def test_other_ghi_regime_shade_cannot_filter_nwp_training():
+    nwp = status_regime_rows("nwp")
+    ghi = [replace(row, features={**row.features, "beam_shade_factor": 0.5})
+           for row in status_regime_rows("ghi")]
+    cutoff = EPOCH + timedelta(days=50)
+    isolated = ResidualLearner().fit(nwp, cutoff)
+    mixed = ResidualLearner().fit(nwp + ghi, cutoff)
+    assert mixed.status["wr"]["regimes"]["nwp"] == isolated.status["wr"]["regimes"]["nwp"]
+
+
+def test_early_long_lead_holdout_uses_phase_known_at_its_issue(monkeypatch):
+    from custom_components.adaptive_solar.core import learning
+
+    rows = long_lead_rows(synthetic_days(count=70))
+    # Validation begins on day 42, but its first issue is day 37. Training
+    # targets on days 38..41 must not change that issue's phase or fit subset.
+    rows = [replace(row, features={**row.features, "beam_shade_factor": 0.5})
+            if EPOCH + timedelta(days=38) <= row.start < EPOCH + timedelta(days=42)
+            else row for row in rows]
+    predictions = []
+    mae = learning._mae
+
+    def record(actual, predicted, weights):
+        predictions.append(list(predicted))
+        return mae(actual, predicted, weights)
+
+    monkeypatch.setattr(learning, "_mae", record)
+    learner = ResidualLearner().fit(rows, EPOCH + timedelta(days=70))
+    first = next(row for row in rows if row.start >= EPOCH + timedelta(days=42))
+    # First two calls score whole-block physics and then causal predictions.
+    assert predictions[0][0] == first.baseline_w
+    assert predictions[1][0] < first.baseline_w * 0.5
+    assert learner.status["wr"]["rejected_rows"] == 38 * 12

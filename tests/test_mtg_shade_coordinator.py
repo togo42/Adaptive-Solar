@@ -25,10 +25,10 @@ def isolated_config_dir(hass, tmp_path):
     hass.config.config_dir = str(tmp_path)
 
 
-def instance(hass, *, enabled=True, entry=None, export=False):
+def instance(hass, *, enabled=True, entry=None, export=False, output_type="dc"):
     site = SiteConfig(52, 13, "Europe/Berlin", (StringConfig("s", "dc", 5, 30, 180),),
         (InverterConfig("dc", power_entity_id="sensor.input_power", energy_entity_id="sensor.output_energy",
-                        output_type="dc", max_output_kw=5),), irradiance_entity_id="sensor.ghi")
+                        output_type=output_type, max_output_kw=5),), irradiance_entity_id="sensor.ghi")
     options = {"enabled": enabled, "inverter_id": "dc", "power_entity_id": "sensor.output_power",
                "satellite_path": "adaptive_solar_inputs/mtg-latest.json"}
     if entry is None:
@@ -102,7 +102,7 @@ async def test_separate_output_power_trains_fair_raw_and_mtg_without_rebinding_o
             assert active.mtg_shade_status["residuals"] == "disabled_for_candidate_stage"
             assert active.mtg_shade_status["configuration"] == {
                 "enabled": True, "inverter_id": "dc", "power_entity_id": "sensor.output_power",
-                "satellite_path": "adaptive_solar_inputs/mtg-latest.json", "scope": "single_dc_output_shade_learning"}
+                "satellite_path": "adaptive_solar_inputs/mtg-latest.json", "scope": "single_output_shade_learning"}
             assert active.mtg_shade_status["policy"] == {
                 "satellite_max_age_seconds": 1800, "raw_learning_fallback_seconds": 1800}
             assert active.mtg_shade_status["profile_selection"] == "persistent_output_mtg_table_own_release_policy"
@@ -247,7 +247,7 @@ async def test_sibling_failed_setup_never_writes_and_corruption_is_preserved_rea
     assert path.read_text() == "not json"
 
 
-async def test_changed_output_binding_resets_only_sibling_after_successful_setup(hass):
+async def test_changed_output_binding_cold_starts_read_only_without_modifying_raw(hass):
     active, _ = instance(hass)
     await active.async_restore()
     payload = active._stored_mtg()
@@ -255,7 +255,7 @@ async def test_changed_output_binding_resets_only_sibling_after_successful_setup
     seed_store(active._mtg_store, payload)
     old_raw = active._stored()
     await active._async_restore_mtg()
-    assert active._mtg_storage_status == "new_binding"
+    assert active._mtg_storage_status == "binding_mismatch_preserved_read_only"
     assert active._stored() == old_raw
     await active.async_close()
     assert json.loads(Path(active._mtg_store.path).read_text())["data"] == payload

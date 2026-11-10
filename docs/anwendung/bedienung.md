@@ -45,7 +45,7 @@ kurzfristige Korrekturen, kumulative Energie ermöglicht spätere Lernlabels.
 | Globalstrahlung / `irradiance_entity_id` | Optional: echte horizontale Globalstrahlung in W/m² oder kW/m², keine Beleuchtungsstärke in Lux |
 | Physik-Teilschritte / `physics_substeps` | Standard 1 = bisheriger Mittelpunkt; 2, 4, 6 oder 12 aktivieren interne Zeitintegration als Kandidaten |
 | Leistungs-Nowcast-Fenster / `power_nowcast_window_minutes` | Standard 0 = bisheriger Einzelbericht; 1–15 Minuten aktivieren die zeitgewichtete normierte Residualglättung |
-| MTG-Schattenlernen / `mtg_shade` | **Nur lokaler Build 0.2.25, nicht 0.2.24:** separater opt-in-DC-Lernpfad, Standard `{}` = aus. Objekt mit `enabled`, `inverter_id`, `power_entity_id` (DC-Ausgang) und `satellite_path`. [Einrichtung, Diagnose und Abschalten](../technik/mtg-schattenlernen.md); kein Satelliten-Nowcast-Schalter |
+| MTG-Schattenlernen / `mtg_shade` | **Nur lokaler Build 0.2.25, nicht 0.2.24:** separater opt-in-AC/DC-Lernpfad je ausgewählter Ausgangsstufe, Standard `{}` = aus. Objekt mit `enabled`, `inverter_id`, `power_entity_id` (derselbe AC-/DC-Ausgang wie der Energiezähler) und `satellite_path`. Alle Flächen über ihre jeweiligen Einträge aktivieren; gemeinsame Messausgänge teilen ein Profil. Kurze Ausfälle pausieren nur betroffene Aufnahmeversuche, keine Stunden-/Tageswartefrist. [Einrichtung, Diagnose und Abschalten](../technik/mtg-schattenlernen.md); kein Satelliten-Nowcast-Schalter |
 
 Mit `best_match` beginnen. Zusätzliche Wettermodelle werden gleichgewichtet, soweit
 sie das jeweilige Intervall gültig abdecken. Mehr Modelle sind kein belegter
@@ -175,14 +175,23 @@ Gesamtsensoren einer Einzelstufe bleiben als ausgeblendete Aliase erhalten.
 | `partial` | Verbleibender heutiger Tag unvollständig abgedeckt |
 | `degraded` | Konfigurierte aktuelle Eingänge/Abregelungsinformation eingeschränkt, optionaler Residualfit fehlgeschlagen oder alter Wettercache nach Abruffehler verwendet |
 | `physics` | Physikalisches Rückfallmodell |
-| `mixed` | Residualkorrektur nur teilweise im veröffentlichten Horizont angewandt |
-| `complete` | Resttag abgedeckt und Residualkorrektur horizonweit ohne relevanten Tagesfallback angewandt |
+| `mixed` | Vorgesehene Modellpfade nur teilweise ohne Tagesfallback angewandt; ohne MTG entspricht dies teilweiser Residualkorrektur |
+| `mtg_profile` | Nur lokaler Build 0.2.25: dauerhaftes MTG-Schattenprofil als vorgesehener Pfad, kein RAW-Residualmodell auf dieser Stufe |
+| `complete` | Resttag abgedeckt und Residualpfade ohne relevanten Tagesfallback angewandt; im lokalen MTG-Build auch vollständig angewandte Residualpfade anderer Stufen zusammen mit dem MTG-Profil |
 
 Diese Zustände sind keine Genauigkeitsklassen. Die Priorität entspricht der
-Tabellenreihenfolge bis `physics`/`mixed`/`complete`; `learning_horizon` beschreibt
+Tabellenreihenfolge bis `physics`/`mixed`/`mtg_profile`/`complete`; `learning_horizon` beschreibt
 den Ausgabeverlauf, `coverage` den Resttag. Der Statussensor enthält außerdem
 `forecast` mit Intervallstart/-ende, `power_w`, `energy_kwh` und optionalen Grenzen.
 `energy_kwh` ist bereits Intervallenergie und wird nicht nochmals integriert.
+
+Im lokalen [MTG-Build](../technik/mtg-schattenlernen.md) ist der weiterhin
+berechnete RAW-Fit der gewählten Stufe nur unter `learning.<Stufe>.raw_fit`
+diagnostisch sichtbar, mit `raw_fit_applied=false`. Neue Tag-0-Originale binden
+den ausgegebenen MTG-Zustand separat in `forecast_provenance`; Options- oder
+Phasenwechsel werden trotz gleicher physischer Konfiguration angezeigt.
+[Altdaten, Modellvergleich und expliziter Restore](../technik/mtg-tagesprovenienz.md)
+erhalten die ursprüngliche beziehungsweise fehlende Markierung.
 
 Seit 0.2.15 gelten zusätzlich [Messfenster aus echten Endpunkten](../technik/measurement-learning.md),
 ohne fehlende Energie aufzufüllen. `weather_diagnostics` nennt Intervallablehnungen,

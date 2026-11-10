@@ -17,12 +17,12 @@
           "physics_substeps": "Physics substeps (1 = legacy, >1 = candidate)",
           "power_nowcast_window_minutes": "Nowcast smoothing window (0 = off)",
           "archive_source_report_profile": "Diagnostic detail in original-input archive",
-          "mtg_shade": "MTG shade learning (optional separate DC source binding)"
+          "mtg_shade": "MTG shade learning (optional separate AC/DC output binding)"
         },
         "description": "Free Open-Meteo API for private noncommercial use. Existing inverters and strings are shown sequentially when editing.",
         "data_description": {
           "archive_source_report_profile": "Sparse nights stores unchanged night readings less often for diagnostics. Forecasts, measurement collection and learning remain unchanged. Only applies when original-input archiving is enabled.",
-          "mtg_shade": "Off by default ({}). Object with enabled, inverter_id, power_entity_id and satellite_path under adaptive_solar_inputs/. Shade learning only; local GHI nowcast is unchanged. Set enabled: false to return to the preserved legacy raw state."
+          "mtg_shade": "Off by default ({}). Object with enabled, inverter_id, power_entity_id and satellite_path under adaptive_solar_inputs/. Corrects additional learning GHI; the selected AC/DC stage uses its learned MTG profile. Local GHI nowcast is unchanged. Set enabled: false to return to the preserved legacy raw state."
         }
       },
       "inverter": {
@@ -106,12 +106,12 @@
           "physics_substeps": "Physics substeps (1 = legacy, >1 = candidate)",
           "power_nowcast_window_minutes": "Nowcast smoothing window (0 = off)",
           "archive_source_report_profile": "Diagnostic detail in original-input archive",
-          "mtg_shade": "MTG shade learning (optional separate DC source binding)"
+          "mtg_shade": "MTG shade learning (optional separate AC/DC output binding)"
         },
         "description": "Free Open-Meteo API for private noncommercial use. Existing inverters and strings are shown sequentially when editing.",
         "data_description": {
           "archive_source_report_profile": "Sparse nights stores unchanged night readings less often for diagnostics. Forecasts, measurement collection and learning remain unchanged. Only applies when original-input archiving is enabled.",
-          "mtg_shade": "Off by default ({}). Object with enabled, inverter_id, power_entity_id and satellite_path under adaptive_solar_inputs/. Shade learning only; local GHI nowcast is unchanged. Set enabled: false to return to the preserved legacy raw state."
+          "mtg_shade": "Off by default ({}). Object with enabled, inverter_id, power_entity_id and satellite_path under adaptive_solar_inputs/. Corrects additional learning GHI; the selected AC/DC stage uses its learned MTG profile. Local GHI nowcast is unchanged. Set enabled: false to return to the preserved legacy raw state."
         }
       },
       "inverter": {
@@ -189,11 +189,12 @@
       "quality": {
         "name": "Forecast data status",
         "state": {
-          "complete": "remaining day covered, residual correction active",
-          "mixed": "residual correction partially active",
+          "complete": "remaining day covered, qualified model paths active",
+          "mixed": "intended model paths partially active",
           "partial": "remaining day partially covered",
           "degraded": "current inputs degraded",
           "physics": "physical fallback model",
+          "mtg_profile": "persistent MTG shade profile",
           "curtailed": "curtailment active"
         }
       },

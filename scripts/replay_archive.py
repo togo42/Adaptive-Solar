@@ -25,6 +25,32 @@ from scripts.capture_weather import reconstruct_response
 from scripts.replay_paths import validate_output, write_output
 
 
+def latest_received_event(events):
+    """Receipts order generations; sequence only orders one generation's ties."""
+    events = list(events)
+    if not events:
+        return None
+    received = max(timestamp(event["received_at"]) for event in events)
+    tied = [event for event in events if timestamp(event["received_at"]) == received]
+    if len(tied) > 1 and any(not event.get("generation") for event in tied):
+        raise ValueError("Ambiguous latest archive attempt without generation")
+    if len({event.get("generation") for event in tied}) != 1:
+        raise ValueError("Ambiguous latest archive attempt across generations")
+    chosen = max(tied, key=lambda event: event["sequence"])
+    if any(event != chosen for event in tied if event["sequence"] == chosen["sequence"]):
+        raise ValueError("Ambiguous latest archive attempt within generation")
+    return chosen
+
+
+def latest_weather_events(manifests, cutoff):
+    grouped = {}
+    for event in manifests:
+        if (event["kind"] == "host_weather_response" and event["payload"]["ensemble"]
+                and timestamp(event["received_at"]) <= cutoff):
+            grouped.setdefault(event["payload"]["product"], []).append(event)
+    return {product: latest_received_event(events) for product, events in grouped.items()}
+
+
 def _validate_weather_location(payload, site):
     """Bind original request coordinates, not the provider's rounded grid cell."""
     request = payload.get("request")
@@ -54,14 +80,7 @@ def weather_probabilities(manifests, dependency_events, site, cutoff, start, end
                             "measurement_boundary": site.inverters[0].measurement_boundary,
                             "stage_ids": [stage.id for stage in site.inverters],
                             "aggregation": "sum_synchronous_stage_outputs"}
-    latest = {}
-    for event in manifests:
-        received = timestamp(event["received_at"])
-        if received > cutoff or event["kind"] != "host_weather_response" or not event["payload"]["ensemble"]:
-            continue
-        product = event["payload"]["product"]
-        if product not in latest or (received, event["sequence"]) > (timestamp(latest[product]["received_at"]), latest[product]["sequence"]):
-            latest[product] = event
+    latest = latest_weather_events(manifests, cutoff)
     distributions, diagnostics = {}, {}
     for product, event in sorted(latest.items()):
         try:
@@ -89,7 +108,9 @@ def weather_probabilities(manifests, dependency_events, site, cutoff, start, end
         choice = next((distributions[product] for product in order if product in distributions), None)
         if choice is not None:
             selected.append(choice)
-            diagnostics[family] = {"selected_product": choice.product, "selection": "first_complete_in_declared_priority",
+            diagnostics[family] = {"selected_product": choice.product,
+                                   "selection": ("first_complete_in_declared_priority" if quorum == 1.0 else
+                                                 "first_quorum_satisfying_in_declared_priority"),
                                    "priority": list(order), "quorum": quorum}
     if not selected:
         return {"status": "unavailable", "measurement_boundary": measurement_boundary,
@@ -161,12 +182,8 @@ def main():
                 raise ValueError("host EPS replay requires --site-json, --start and --end")
             cutoff = args.as_of or datetime.now(UTC)
             site = SiteConfig.from_dict(json.loads(args.site_json.read_text()))
-            latest = {}
-            for event in store.iter_events(source=args.source, kind="host_weather_response", dataset=args.dataset):
-                if timestamp(event["received_at"]) <= cutoff and event["payload"]["ensemble"]:
-                    product = event["payload"]["product"]
-                    if product not in latest or (event["received_at"], event["sequence"]) > (latest[product]["received_at"], latest[product]["sequence"]):
-                        latest[product] = event
+            latest = latest_weather_events(store.iter_events(
+                source=args.source, kind="host_weather_response", dataset=args.dataset), cutoff)
             selected = list(latest.values())
             dependencies = _dependencies(store, args.source, args.dataset, selected, "raw_response")
             cases = []
@@ -181,15 +198,10 @@ def main():
             report["site_sha256"] = hashlib.sha256(canonical_bytes(site.to_dict())).hexdigest()
             accepted = report["status"] != "unavailable"
         else:
-            selected = []
-            chosen = None
-            for event in store.iter_events(source=args.source, kind="forecast_issued", dataset=args.dataset):
-                if args.event_id is not None and event["event_id"] != args.event_id:
-                    continue
-                if args.as_of is not None and timestamp(event["received_at"]) > args.as_of:
-                    continue
-                if chosen is None or (event["received_at"], event["sequence"]) > (chosen["received_at"], chosen["sequence"]):
-                    chosen = event
+            chosen = latest_received_event(
+                event for event in store.iter_events(source=args.source, kind="forecast_issued", dataset=args.dataset)
+                if (args.event_id is None or event["event_id"] == args.event_id)
+                and (args.as_of is None or timestamp(event["received_at"]) <= args.as_of))
             if chosen is None:
                 raise ValueError("no matching archived forecast")
             selected = [chosen]

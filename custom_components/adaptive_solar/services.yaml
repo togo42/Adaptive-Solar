@@ -34,6 +34,11 @@ restore_day_start_forecast:
       required: true
       selector:
         object: {}
+    source_provenance:
+      name: Original issue-time forecast provenance
+      description: Preserve the complete original forecast_provenance, including MTG model and binding. Omission explicitly denotes an unmarked pre-MTG original, never today's option.
+      selector:
+        object: {}
 export_archive:
   name: Read original-input archive
   description: Administrator-only paginated read of the explicitly enabled private export buffer. Does not refresh forecasts or acknowledge/delete data.

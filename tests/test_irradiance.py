@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import hashlib
 import json
+import math
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
@@ -181,7 +182,8 @@ def test_common_multiplier_keeps_direct_diffuse_proportions_and_final_ac_cap(mon
     assert all(0 <= point.power_w <= 500 for point in result.points)
 
 
-def test_power_nowcast_residual_uses_contemporaneous_ghi_instant_reference():
+@pytest.mark.parametrize("power_residual_w", [-300.0, 0.0, 300.0])
+def test_power_nowcast_residual_uses_contemporaneous_ghi_instant_reference(power_residual_w):
     # An hourly forecast mean is not a momentary meter value. Form a physical
     # instant with the measured GHI and the same NWP component time shapes.
     from custom_components.adaptive_solar.core.physics import instantaneous_weather, inverter_power
@@ -189,13 +191,27 @@ def test_power_nowcast_residual_uses_contemporaneous_ghi_instant_reference():
     ghi = observation(1000)
     adjusted = engine.forecast(forecasts(), NOW, (ghi,))
     proxy = instantaneous_weather(site(), weather(), NOW)
+    nwp_reference_w = inverter_power(site(), proxy, at=NOW)["i"]
     gain = max(0.35, min(1.65, ghi.ghi_w_m2 / proxy.ghi_w_m2))
     proxy = replace(proxy, ghi_w_m2=proxy.ghi_w_m2 * gain, dni_w_m2=proxy.dni_w_m2 * gain, dhi_w_m2=proxy.dhi_w_m2 * gain)
-    power = Observation(NOW, "i", power_w=inverter_power(site(), proxy, at=NOW)["i"])
+    ghi_reference_w = inverter_power(site(), proxy, at=NOW)["i"]
+    assert ghi_reference_w - nwp_reference_w > 100
+    power = Observation(NOW, "i", power_w=ghi_reference_w + power_residual_w)
     together = engine.forecast(forecasts(), NOW, (ghi, power))
     power_only = engine.forecast(forecasts(), NOW, (power,))
     for point, ghi_point, nwp_point in zip(together.points, adjusted.points, power_only.points, strict=True):
-        assert point == (ghi_point if point.features["ghi_regime"] else nwp_point)
+        if point.features["ghi_regime"]:
+            a = (point.start - NOW).total_seconds() / 3600
+            b = (point.end - NOW).total_seconds() / 3600
+            weight = 0.75 * (math.exp(-a / 0.75) - math.exp(-b / 0.75)) / (b - a)
+            assert point.power_w == pytest.approx(ghi_point.power_w + 0.5 * power_residual_w * weight)
+            # The weather-related increase must NOT appear a second time in
+            # the power residual. A genuine remaining output error still may.
+            wrong = ghi_point.power_w + 0.5 * (power.power_w - nwp_reference_w) * weight
+            assert abs(point.power_w - wrong) > 1
+            assert (point.power_w == ghi_point.power_w) == (power_residual_w == 0)
+        else:
+            assert point == nwp_point
 
 
 def test_ghi_influence_removes_uncalibrated_ml_bounds_only_in_its_short_window():
@@ -286,9 +302,21 @@ def test_hourly_means_have_bounded_window_integration_without_a_false_instant_cl
     baseline = engine.forecast(forecasts(), NOW)
     result = engine.forecast(forecasts(), NOW, (observation(1000),))
     cutoff = NOW + timedelta(minutes=90)
+    overlapping = result.points[1]
+    assert (overlapping.start, overlapping.end) == (START + timedelta(hours=1), START + timedelta(hours=2))
+    assert _irradiance_weight(cutoff, overlapping.end, NOW, NOW) == 0
+    # The cell gain integrates only the still-active first 35 minutes. The
+    # published mean is NOT a claim about instantaneous influence at 11:45.
+    _, gains, _ = _irradiance_gains(site(), {"a": forecasts()[0]}, (observation(1000),), NOW)
+    weight = _irradiance_weight(overlapping.start, overlapping.end, NOW, NOW)
+    assert overlapping.features["ghi_nowcast_gain"] == pytest.approx(1 + (gains["a"] - 1) * weight)
     # The 11-12 source hour overlaps the integration window until 11:35.
     # Its mean is still the published value at 11:45; that is not an instant.
     assert result.power_at(cutoff + timedelta(minutes=10), "i") > baseline.power_at(cutoff + timedelta(minutes=10), "i")
+    # Partial-energy queries integrate the same explicit piecewise-constant
+    # cell means, not a hidden subhour trajectory or a reconstructed integral.
+    assert result.energy_kwh(cutoff, overlapping.end, "i") == pytest.approx(
+        overlapping.power_w * (overlapping.end - cutoff).total_seconds() / 3_600_000)
     # The first source hour with no overlap is exactly the original forecast.
     assert result.power_at(START + timedelta(hours=2, minutes=15), "i") == baseline.power_at(START + timedelta(hours=2, minutes=15), "i")
 

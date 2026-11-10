@@ -51,7 +51,8 @@ die separate Liste angenommener ML-Ziele ist nicht im Release enthalten.
 | [Messintervalle ab 0.2.13](technik/messintervalle-92-prozent.md) | Historischer Ausgangsvertrag; spätere Ergänzungen sind gekennzeichnet |
 | [Ablehnungsdiagnose](technik/ablehnungsdiagnose.md) | Ziel-/Zeilendetails und echter Fit-Cutoff |
 | [Direktstrahl-Verschattung](technik/adaptive-solar-verschattung.md) | Ursprüngliche Spezifikation mit späteren Vertragsverweisen |
-| [MTG-Schattenlern-MVP](technik/mtg-schattenlernen.md) | Separate opt-in-DC-Aufnahme, eingefrorene Korrektur, drei Kontrollarme, Altersgrenzen und Rückweg |
+| [MTG-Schattenlern-MVP](technik/mtg-schattenlernen.md) | Separate opt-in-AC/DC-Aufnahme je Ausgangsstufe, kurze lokale Ausfälle, eingefrorene Korrektur, drei Kontrollarme und Rückweg |
+| [MTG-Erhalt und Tagesprovenienz](technik/mtg-tagesprovenienz.md) | Schutz vorhandener Profile, eigener Anwendungsstatus und ursprüngliche Modellbindung eingefrorener Tageswerte |
 | [Schattenfenster-Diagnose](technik/schattenfenster-diagnose.md) | Installierter 0.2.24-Vertrag: lesender Snapshot aller gespeicherten Sonnenfenster, höchstens 648 je Stufe; aktueller Quellen-/Exportnachlauf erfolgreich, Gesamtabnahme und getrennte Consumerprüfung nicht daraus ableitbar |
 | [Physik-/Schatten-/Nowcastoptionen](technik/physics-learning-options.md) | Aktuelle Kandidatenparameter und zeitliche Freigaben |
 | [Früher Bias im Shadow](technik/early-bias-shadow.md) | Beobachteter Kandidat mit eigenen Gates |
@@ -93,6 +94,7 @@ privaten Archivhost voraus; die Prognoseintegration benötigt diesen Host nicht.
 - [Validierung](entwicklung/validierung.md): prospektiver Messplan und hashgebundener Reviewablauf.
 - [Fehlerfamilien prüfen](entwicklung/review-fehlerfamilien.md): gemeinsame Nachprüfung, Inventur der Schreibwege und Grenzen fokussierter Reviews.
 - [MTG-Reviewkorrekturen](entwicklung/mtg-review-korrekturen.md): bestätigte Fehler, native Gegenbeweise und erhaltene Verfügbarkeitsverträge des lokalen Builds 0.2.25; keine neue Serienabnahme.
+- [MTG-Lernzeitprüfung](entwicklung/mtg-lernzeit-pruefung.md): trainingsgebundene Schattenphasen, kausale Holdouts und abgegrenzte Zellmittel-/Nowcasttests.
 - [Grok-Befunde unabhängig geprüft](entwicklung/grok-befundpruefung-20261103.md): vollständige Zuordnung von 41 Meldungen zu 35 Themen mit Primärbelegen und Prüfgrenzen.
 - [Korrekturen der offenen Grok-Themen](entwicklung/grok-befundkorrekturen-20261103.md): Umsetzung der bestätigten und eingeschränkt bestätigten Teilprobleme mit Regressionen und Nachweisgrenzen.
 - [Vergleichsaufnahme](entwicklung/benchmark-aufnahme.md): Recorder-Istwerte und Referenzprognosen.

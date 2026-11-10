@@ -20,9 +20,14 @@ Ein gemeinsamer Zähler kann keine Einzelstringverluste identifizieren.
 **Lokaler Build 0.2.25, nicht im Marketplace-Release 0.2.24 enthalten:**
 Der neue opt-in-MVP [MTG-Schattenlernen](docs/technik/mtg-schattenlernen.md)
 verwendet die eingefrorene Satellitenkorrektur nur für einen getrennten
-DC-Lernpfad. Rohsensor und lokaler GHI-Nowcast bleiben unverändert; RAW-Kontrolle,
+AC-/DC-Lernpfad je ausgewählter Ausgangsstufe. Alle Flächen lassen sich über ihre
+jeweiligen Einträge aktivieren; gemeinsam gemessene Strings teilen ein Profil.
+Rohsensor und lokaler GHI-Nowcast bleiben unverändert; RAW-Kontrolle,
 MTG-Profil und ursprünglicher Lernstand bleiben getrennt. Kleine Messlücken
 erhalten gültige ganze Messstücke bei weiterhin mindestens 92 % Unterstützung.
+Die punktuelle MTG-Aufnahme benötigt keine lückenlosen Stunden oder Tage:
+kurze Ausfälle pausieren nur betroffene Versuche, frische gültige Paare können
+sofort weiterlernen. Fehlzeit wird nicht mit Energie oder gehaltenen Werten gefüllt.
 Der zusätzliche [Satelliten-Nowcast](docs/archiv/satelliten-nowcast-shadow.md)
 bleibt ausschließlich Shadow. Der folgende 0.2.24-Abschnitt ist der historische
 Veröffentlichungs-/Installationsnachweis, nicht der Aktivierungsnachweis des MVP.

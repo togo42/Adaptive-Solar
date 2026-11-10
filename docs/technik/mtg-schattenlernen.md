@@ -1,6 +1,6 @@
-# MTG-Eingangskorrektur für getrenntes DC-Schattenlernen
+# MTG-Eingangskorrektur für getrenntes AC-/DC-Schattenlernen
 
-Stand: 08.11.2026. Lokaler opt-in-Build 0.2.25 auf Basis 0.2.24, kein neuer
+Stand: 10.11.2026. Lokaler opt-in-Build 0.2.25 auf Basis 0.2.24, kein neuer
 Marketplace-Release. Installation und
 frischer Laufzeitnachweis werden separat protokolliert. Kein allgemeiner
 Genauigkeitsvorsprung und keine statistische Prognoseabnahme aus Tests ableitbar.
@@ -41,10 +41,22 @@ erst nach fünf Viertelstunden an zwei UTC-Tagen, Tagesmedian-MAD ≤0,15,
 45-Tage-Alterung, 24 Proben/64 Freigabeänderungen und Driftlimit bleiben erhalten.
 Keine hypothetischen Offline-Endtabellen werden nach HA importiert.
 
-Für die neue DC-Aufnahme ist ausdrücklich **Ausgangsleistung in W** zu binden,
-passend zur kumulativen DC-Ausgangsenergie in kWh. Ein PV-Eingangsleistungssensor
-ist kein Ersatz. Der neue Pfad kann eine bereits vorhandene Ausgangsentität
-verwenden, ohne den alten globalen `power_entity_id` umzubinden.
+MTG lernt aus **punktuellen frischen Leistungs-/GHI-Paaren**, nicht aus
+lückenlosen Stunden oder Tagen. Ein Ausfall von 60 oder 120 Sekunden betrifft
+die währenddessen fehlenden Aufnahmeversuche; anschließend kann ein neues
+gültiges frisches Paar wieder aufgenommen werden. Ein bereits freigegebenes
+Profil bleibt nach seinen normalen Altersregeln nutzbar. Der allgemeine
+Energie-Teilsupport mit 92 % Abdeckung/288 Sekunden Innenlückengrenze ist davon
+getrennt; diese Recoverypräzisierung lockert keine Zahlen- oder Frischegates.
+
+Für jede ausgewählte AC- oder DC-Stufe ist ausdrücklich **echte Ausgangsleistung
+in W** zu binden, passend zur kumulativen Ausgangsenergie in kWh an derselben
+Messgrenze: `ac_inverter_output` beziehungsweise `dc_charge_controller_output`.
+Ein PV-Eingangsleistungssensor, Netzsaldo oder Batteriefluss ist kein Ersatz.
+Der neue Pfad kann eine bereits vorhandene Ausgangsentität verwenden, ohne den
+alten globalen `power_entity_id` umzubinden. Die konfigurierte AC-/DC-Physik,
+Effizienz und gemeinsame Ausgangskappe bleiben maßgeblich; aus einer AC-Stufe
+wird durch MTG keine DC-Stufe.
 
 ## 2. Einschalten und Rückweg
 
@@ -54,14 +66,18 @@ von `SiteConfig`. Standard `{}` bedeutet aus. Beispiel mit fiktiven Kennungen:
 ```json
 {
   "enabled": true,
-  "inverter_id": "dc",
-  "power_entity_id": "sensor.dc_output_power",
+  "inverter_id": "output",
+  "power_entity_id": "sensor.output_power",
   "satellite_path": "adaptive_solar_inputs/mtg-latest.json"
 }
 ```
 
-Es ist genau eine vorhandene DC-Stufe mit Energie- und lokaler GHI-Bindung
-erforderlich. Der Pfad liegt relativ zum HA-Konfigurationsverzeichnis unter
+Pro Eintrag ist genau eine vorhandene AC- oder DC-Ausgangsstufe mit Energie-
+und lokaler GHI-Bindung auszuwählen. Mehrere Einträge können unabhängig aktiviert
+werden: Jeder hat seine eigenen gebundenen Tabellen und Ausgangsmessgrenzen.
+Mehrere Solarflächen/Strings an einem gemeinsam gemessenen Wechselrichter oder
+Regler lernen weiterhin ein gemeinsames Stufenprofil, keine aus Summenleistung
+erfundenen stringindividuellen Schattenfaktoren. Der Pfad liegt relativ zum HA-Konfigurationsverzeichnis unter
 `adaptive_solar_inputs/`; keine URL oder Pfadtraversierung. Nur der vom nativen
 HA-Aufrufer ausdrücklich übergebene `hass.config.config_dir` darf selbst ein
 Installationsalias sein: dieser Root wird strikt kanonisiert, **nicht** der
@@ -85,6 +101,16 @@ gebundene Tabellen: OUTPUT-RAW-Kontrolle und OUTPUT-MTG. Bindung an Standort,
 Ausgangsentität, Quellenpfad und Modellvertrag; beschädigte/abweichende Daten
 bleiben schreibgeschützt erhalten. Keine Hash-Storevermehrung.
 
+Ein Bindungswechsel meldet `binding_mismatch_preserved_read_only`: Im Speicher
+beginnen beide Siblingtabellen kalt, die vorhandene Datei bleibt auch nach
+erfolgreichem Setup, verzögertem Speichern und Schließen bytegleich. Unter der
+abweichenden Bindung werden neue Proben nur flüchtig geführt; es gibt keine
+automatische Migration oder Freigabe zum Überschreiben. Abschalten und späteres
+Zurückschalten zur ursprünglichen Bindung können den alten Stand wieder laden.
+Auch ein beschädigter aktueller RAW-Schattenpayload im passenden `history_v2`
+sperrt das Überschreiben des Primary, statt eine leere Tabelle zurückzuschreiben.
+Fehlende Tabellen und der ausgewiesene Legacy-Kaltstart bleiben davon getrennt.
+
 Bei aktivierter Option verwendet die ausgewählte Stufe das MTG-Profil dauerhaft
 nach dessen normalen Alters-/Freigaberegeln. Ein kurzfristiger Satellitenausfall
 oder die Nacht löscht **kein gelerntes Profil**. Auf dieser Stufe sind im MVP
@@ -92,6 +118,17 @@ Residualmodell und Leistungs-Nowcast bewusst nicht auf die neue Schattenbaseline
 übertragen. Der lokale GHI-Nowcast bleibt aktiv. Andere Stufen behalten ihren
 bisherigen operativen Pfad. Diese Änderung der aktiven Baseline ist sichtbar,
 nicht als reine Diagnose getarnt.
+
+Der Qualitätsstatus der gewählten Stufe heißt bei erfolgreicher Anwendung
+`mtg_profile`, nicht `physics`-Rückfall. Zusammen mit regulär angewandten
+Residualpfaden anderer Stufen lautet die Anwendung `residual_mtg_profile`
+und bei vollständiger Abdeckung/gültigen Eingaben der Qualitätswert `complete`.
+Echte Teilabdeckung, eingeschränkte Eingaben und Rückfälle bleiben sichtbar.
+Im Lernattribut steht für die gewählte Stufe `state=mtg_profile` und
+`raw_fit_applied=false`; der unveränderte RAW-Fit ist separat unter `raw_fit`
+diagnostisch sichtbar. Er erscheint nicht als aktive Validierungsstützung der
+veröffentlichten MTG-Kurve. Beim unerwarteten MTG-Fehlerfallback bleibt dagegen
+der tatsächlich verwendete RAW-Lernstatus maßgeblich.
 
 Der optionale RAW-`early_bias`-Shadow ist für die ausgewählte Stufe während
 aktiviertem MTG ausdrücklich ausgesetzt, auch im einzelnen RAW-Fehlerfallback.
@@ -129,6 +166,12 @@ Der bisherige Vollreplayer lehnt aktive MTG-Payloads ausdrücklich ab: Der RAW-
 Checkpoint darf nicht versehentlich die neue operative MTG-Ausgabe bestätigen.
 Die eingefrorenen Arme sind für Monitoring lesbar; eine vollständige neue
 kausale MTG-Replayabnahme wird damit nicht behauptet.
+
+Neue Tagesbeginnwerte binden zusätzlich die **beim Issue angewandte** MTG-Phase,
+Option, Stufenkennung, Modell-SHA und separate Bindung in ihre Provenienz.
+Historische unmarkierte Werte bleiben unmarkiert, auch nach Optionswechsel oder
+Restore; keine Rekonstruktion aus heutigen Einstellungen. Details zum neuen
+Vergleichs-/Restorevertrag: [MTG-Tagesprovenienz](mtg-tagesprovenienz.md).
 
 ## 4. Zellzeit, Empfang und Ausfälle
 
@@ -227,7 +270,9 @@ keinen Empfangscutoff. Der Collector bleibt bei seiner festen Satellitenkadenz.
 
 `learning.<Stufe>.mtg_shade` zeigt aktive Option/Phase, separate Lernphase,
 Speicherstatus, Roh-/Korrektur-GHI, Zell-/Empfangszeiten, Alter, fehlenden Tail und
-Fensterstatus. Es bleibt wie `learning` vom normalen Recorder ausgeschlossen.
+Fensterstatus. `configuration.scope=single_output_shade_learning`, `output_type`
+und `measurement_boundary` bezeichnen die gewählte AC-/DC-Ausgangsstufe.
+Es bleibt wie `learning` vom normalen Recorder ausgeschlossen.
 Der private Originalexport archiviert die Entscheidungen einschließlich
 abgelehnter Aufnahmen und die drei vollständigen eingefrorenen Arme.
 
