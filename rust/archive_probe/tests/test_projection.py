@@ -33,6 +33,9 @@ COMPACT_CONTRACT = {
 }
 CURRENT_CONTRACT = {
     **COMPACT_CONTRACT,
+    # R5 capture corrections retain neutral exclusions and compare raw revisions
+    # before status preference. Legacy remains pinned to its original consumer.
+    "scripts/capture_actuals.py": "6acb012ef5bea6ab5b97097685b7726134b7f1386286c938c223496c6e9733a7",
     "scripts/continuous_quality.py": "bc5e01149ea2f9948cfb33a3eb2cd28155eacbb8ceb952775efe9a8f905bbb4c",
     "custom_components/adaptive_solar/core/actual_quality.py": "e50ea6610301d317bee090efd14b113c6a6bf45131463ee21072d0d3871d30db",
 }

@@ -227,3 +227,13 @@ bestand mit 180 Fällen ohne Fehler/Skips einschließlich der auffälligen
 Stable-CLI-Fälle. Die Pythonquellen waren während dieses Laufs hashstabil.
 Der neue Targeted-Beleg erklärt weder die Ursache der früheren Fehler noch
 ersetzt er deren Originale oder den abschließenden integrierten Commit-Lauf.
+
+Beim integrierten Prüflauf auf `5206ce5` bestanden alle 4212 Haupttests;
+die separate native Projektion stoppte dagegen mit drei Fixturefehlern am
+veralteten aktuellen Capture-Dateipin. `CURRENT_CONTRACT` bindet deshalb jetzt
+ausdrücklich die korrigierten Capturebytes. `COMPACT_CONTRACT`, dessen alter
+Verbraucherexport, der Rustkern, die Factory-Allowlist und sämtliche
+Differenzial-/Projektionassertions bleiben unverändert. Ein neuer Quellenpin
+allein beweist keine Parität: Der native Lauf muss danach tatsächlich beide
+Verträge und ihre Ergebnisvergleiche ausführen. Der ursprüngliche gestoppte
+Lauf bleibt ein negativer Originalbeleg und wird nicht überschrieben.
