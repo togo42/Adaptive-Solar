@@ -238,12 +238,28 @@ Faktorwerte, filtert aber **nicht gegen die heutige Schattentabelle**. Erst der
 Lerner legt je Regime die chronologischen Blöcke fest und entfernt unvereinbare
 Trainingsphasen gegen den trainingsgebundenen Faktor. Wechsel zwischen `1,0` und
 `<1,0` beziehungsweise Abweichungen über `SHADE_BASELINE_TOLERANCE=0,10` bleiben
-inkompatibel. Holdouts verwenden nur Trainingslabels mit
+inkompatibel. Validierungsholdouts verwenden nur Trainingslabels mit
 `observed_at <= issued_at` und die dann verfügbare Trainingsphase. Unvereinbare
-Holdoutbaselines bleiben als Physikfallback in der Bewertung, nicht als günstig
+Validierungsbaselines bleiben als Physikfallback in der Bewertung, nicht als günstig
 entfernte Prüftage; Kalibrierfaktoren bestimmen keine früheren Trainings- oder
 Validierungsentscheidungen. Vorhersage- und Kalibrierstützung für die abschließende
 Baseline bleiben separat geprüft. [Aufrufer-/Endpoint-/Replayvertrag](../entwicklung/mtg-r4-laufzeitpruefung.md#kausaler-joinfit-gesamte-aufruferkette).
+
+**Kalibrierung im lokalen Build 0.2.25 (R6):** Der Radius beschreibt den Fehler
+genau des veröffentlichten, ausschließlich auf dem Trainingsblock gefitteten
+Modells nach Null-/Ausgangskappenclip, nicht den Fehler früherer kausaler
+Teilmodelle. Je Target und Lead-Bin bleibt der deterministisch erste archivierte
+Issue gewählt. Nur wenn dieser `issued_at >= max_train_observed` des gesamten
+Regime-Trainingsblocks erfüllt und beide bisherigen Schattenstützungsprüfungen
+besteht, zählt das Target zur Kalibrierung. Dieser konservative Empfangscut
+umfasst auch Trainingszeilen, die der finale Phasenfilter ausschließt, und alle
+Lead-Bins dieses Regimes. Ein späterer Origin ersetzt keinen gesperrten ersten.
+Erst danach werden eindeutige Messdauer und Zieltage gegen die unveränderten
+30 Kalibrierstunden und Mindesttage geprüft. Bei zu wenig Stützung bleibt ein
+aktives Punktmodell mit `residual_no_uncertainty` ohne Grenzen; Kalibrierlabels
+werden niemals nachgefittet. Zielbeginn nach dem Trainingsblock allein beweist
+keine damalige Vollmodellverfügbarkeit. Der kausale Aktivierungsreplay bleibt
+unverändert. [Befund und Regressionen](../entwicklung/mtg-r6-kalibrierpruefung.md).
 
 Nur die ausdrücklich mit `join_training(..., shading=...)` angeforderte aktuelle
 Diagnoseansicht prüft zusätzlich gegen die übergebene Tabelle und kann dafür

@@ -48,6 +48,12 @@ bereits bewerteten Validierungsvorhersagen verändern. Auch unverschattete
 Vorhersagen werden gegen die Trainingsphase geprüft, nicht gegen die jüngste
 Kalibrierungsphase.
 
+**Spätere R6-Ergänzung:** Die obige kausale Stützung wird für die Kalibrierung
+auf Issues mit vollständig verfügbarem Regime-Trainingsblock beschränkt. Ihr
+Radius stammt dann vom tatsächlich veröffentlichten finalen Trainingsmodell,
+nicht von früheren Teilfits; die erste Originwahl bleibt erhalten.
+[Aktueller Kalibriervertrag und Befundnachweis](mtg-r6-kalibrierpruefung.md).
+
 `incompatible_shade_baseline` und die vorhandenen Ablehnungsdetails bleiben
 erhalten. Die gezählten Phasenausschlüsse beschreiben den endgültigen
 Trainingsstand; eine dort inkompatible ältere Zeile kann zu einem früheren

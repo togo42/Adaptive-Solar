@@ -8,6 +8,8 @@ internal activation check, not evidence of superiority over another integration.
 Repeated forecast issues receive a total weight of one per measured interval.
 Empirical absolute-error bounds describe the held-out calibration archive only;
 they are not a guarantee of future coverage or conditional P10/P90 estimates.
+Calibration uses the published training-only estimator, and only selected issues
+at or after the conservative complete training-label availability cutoff.
 """
 
 from __future__ import annotations
@@ -669,12 +671,14 @@ class ResidualLearner:
                     targets.setdefault((row.start, row.end), row)
             bin_calibration = []
             for row in targets.values():
-                avail_idx = (
-                    full_train_idx
-                    if row.issued_at >= max_train_observed
-                    else _shade_training_indices(causal_train, tuple(
-                        i for i, t in enumerate(causal_train) if t.observed_at <= row.issued_at))
-                )
+                # Bounds describe the published final fit, not earlier causal
+                # submodels used for activation. Keep the original first issue
+                # per target; a later issue must not replace an ineligible one.
+                # This conservative cutoff covers the entire regime training
+                # block (including rows excluded by the final phase filter).
+                if row.issued_at < max_train_observed:
+                    continue
+                avail_idx = full_train_idx
                 if (
                     any(lead_bin(causal_train[i].features["lead_hours"]) == index for i in avail_idx)
                     and _causal_model(avail_idx) is not None
@@ -686,7 +690,13 @@ class ResidualLearner:
             calibration_days = len({day(row) for row in bin_calibration})
             radius = None
             if calibration_hours >= 30 and calibration_days >= self.min_holdout_days:
-                cal_predicted = _predict_holdout(bin_calibration)
+                raw = model.predict([_vector(row.features) for row in bin_calibration])
+                cal_predicted = np.array([row.baseline_w + float(delta)
+                                          for row, delta in zip(bin_calibration, raw)])
+                caps = [_valid_output_cap(row.features, self.output_caps.get(inverter)) or math.inf
+                        for row in bin_calibration]
+                cal_predicted = np.where(np.isfinite(cal_predicted),
+                                         np.minimum(caps, np.maximum(0.0, cal_predicted)), np.nan)
                 errors = np.abs(np.array([row.actual_w for row in bin_calibration]) - cal_predicted)
                 if np.all(np.isfinite(errors)):
                     order = np.argsort(errors)
