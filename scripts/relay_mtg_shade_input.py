@@ -18,7 +18,7 @@ from custom_components.adaptive_solar.core.archive import canonical_bytes
 from custom_components.adaptive_solar.core.models import SiteConfig
 from custom_components.adaptive_solar.core.mtg_shade import MTG_SOURCE, parse_mtg_handoff
 from scripts.collect_mtg_shade import transfer_handoff
-from scripts.replay_paths import write_output
+from scripts.replay_paths import validate_output, write_output
 
 
 def _unique(pairs):
@@ -30,7 +30,7 @@ def _unique(pairs):
     return result
 
 
-def relay(source_host, source_path, target_host, site, output, *, source_ssh_config=None):
+def relay(source_host, source_path, target_host, site, output, *, source_ssh_config=None, inputs=()):
     """Transport failure is explicit, not an indefinitely favorable last success."""
     if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.@-]{0,253}", source_host):
         raise ValueError("invalid relay source host")
@@ -43,6 +43,11 @@ def relay(source_host, source_path, target_host, site, output, *, source_ssh_con
         if not config.is_absolute() or ".." in config.parts:
             raise ValueError("source SSH config must be an absolute path")
         source_options = ["-F", str(config)]
+    protected = (*inputs, Path(source_ssh_config) if source_ssh_config is not None else Path.home() / ".ssh/config")
+    # SSH consumes this configuration before the handoff is published. Preserve
+    # it and caller inputs both before transport and during the final write,
+    # including pathname/inode aliases introduced while SSH was running.
+    validate_output(Path(output), path, protected)
     code = ("from pathlib import Path; import sys,stat; p=Path(" + repr(str(path)) + "); "
             "assert not any(x.is_symlink() for x in (p,*p.parents)); "
             "s=p.stat(); assert stat.S_ISREG(s.st_mode) and s.st_size<=262144; "
@@ -62,7 +67,7 @@ def relay(source_host, source_path, target_host, site, output, *, source_ssh_con
                    "site": {"latitude": site.latitude, "longitude": site.longitude},
                    "status": status, "error": status, "received_at": None, "intervals": [],
                    "observed_failure_at": datetime.now(UTC).isoformat()}
-    write_output(canonical_bytes(payload).decode(), Path(output), Path(source_path), ())
+    write_output(canonical_bytes(payload).decode(), Path(output), path, protected)
     transfer_handoff(output, target_host)
     return status
 
@@ -81,10 +86,9 @@ def main(argv=None):
         if args.site_json.stat().st_size > 65536 or ".storage" in args.output.parts:
             raise ValueError("invalid relay configuration")
         site = SiteConfig.from_dict(json.loads(args.site_json.read_bytes()))
-        from scripts.replay_paths import validate_output
-        validate_output(args.output, Path(args.source_path), (args.site_json,))
+        validate_output(args.output, Path(args.source_path), (args.site_json, args.source_ssh_config))
         status = relay(args.source_ssh, args.source_path, args.target_ssh, site, args.output,
-                       source_ssh_config=args.source_ssh_config)
+                       source_ssh_config=args.source_ssh_config, inputs=(args.site_json,))
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
         print("MTG relay failed; inspect service status.", file=sys.stderr)
         return 2

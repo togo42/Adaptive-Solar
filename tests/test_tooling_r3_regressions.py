@@ -274,3 +274,67 @@ def test_relay_rejects_ambiguous_config_path_before_any_transport(tmp_path, monk
     with pytest.raises(ValueError, match="absolute path"):
         relay_cli.relay("source", "/source/handoff.json", "target", relay_site(), tmp_path / "handoff.json",
                         source_ssh_config=source_config)
+
+
+@pytest.mark.parametrize("alias", ["direct", "hardlink", "symlink"])
+def test_relay_cli_preserves_source_config_before_any_transport(tmp_path, monkeypatch, alias):
+    config, source = tmp_path / "site.json", tmp_path / "source.conf"
+    config.write_text(json.dumps(relay_site().to_dict()))
+    original = b"Host source-alias\n HostName source.invalid\n"
+    source.write_bytes(original)
+    output = source if alias == "direct" else tmp_path / "handoff.json"
+    if alias == "hardlink":
+        output.hardlink_to(source)
+    elif alias == "symlink":
+        output.symlink_to(source)
+    monkeypatch.setattr(relay_cli.subprocess, "run", lambda *_a, **_kw: pytest.fail("unexpected SSH"))
+    monkeypatch.setattr(relay_cli, "transfer_handoff", lambda *_a: pytest.fail("unexpected target transfer"))
+    assert relay_cli.main(["--source-ssh", "source-alias", "--source-path", "/source/handoff.json",
+                           "--source-ssh-config", str(source), "--target-ssh", "target",
+                           "--site-json", str(config), "--output", str(output)]) == 2
+    assert source.read_bytes() == original
+
+
+def test_direct_relay_protects_explicit_source_configuration_before_ssh(tmp_path, monkeypatch):
+    source = tmp_path / "source.conf"
+    original = b"Host source\n HostName source.invalid\n"
+    source.write_bytes(original)
+    monkeypatch.setattr(relay_cli.subprocess, "run", lambda *_a, **_kw: pytest.fail("unexpected SSH"))
+    with pytest.raises(ValueError, match="aliases an input"):
+        relay_cli.relay("source", "/source/handoff.json", "target", relay_site(), source,
+                        source_ssh_config=source)
+    assert source.read_bytes() == original
+
+
+def test_relay_protects_default_user_ssh_configuration(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    source = tmp_path / ".ssh/config"
+    source.parent.mkdir()
+    original = b"Host source\n HostName source.invalid\n"
+    source.write_bytes(original)
+    monkeypatch.setattr(relay_cli.subprocess, "run", lambda *_a, **_kw: pytest.fail("unexpected SSH"))
+    with pytest.raises(ValueError, match="aliases an input"):
+        relay_cli.relay("source", "/source/handoff.json", "target", relay_site(), source)
+    assert source.read_bytes() == original
+
+
+@pytest.mark.parametrize("protected_name", ["site.json", "source.conf"])
+def test_relay_rechecks_inputs_when_ssh_introduces_output_alias(tmp_path, monkeypatch, protected_name):
+    from custom_components.adaptive_solar.core.archive import canonical_bytes
+    from scripts.publish_mtg_shade_input import capture_to_handoff
+
+    config, source, output = tmp_path / "site.json", tmp_path / "source.conf", tmp_path / "handoff.json"
+    config.write_text(json.dumps(relay_site().to_dict()))
+    source.write_bytes(b"Host source\n HostName source.invalid\n")
+    before = {path: path.read_bytes() for path in (config, source)}
+
+    def source_transport(*_args, **_kwargs):
+        output.hardlink_to(tmp_path / protected_name)
+        return SimpleNamespace(returncode=0, stdout=canonical_bytes(capture_to_handoff(capture())))
+
+    monkeypatch.setattr(relay_cli.subprocess, "run", source_transport)
+    monkeypatch.setattr(relay_cli, "transfer_handoff", lambda *_a: pytest.fail("unexpected target transfer"))
+    assert relay_cli.main(["--source-ssh", "source", "--source-path", "/source/handoff.json",
+                           "--source-ssh-config", str(source), "--target-ssh", "target",
+                           "--site-json", str(config), "--output", str(output)]) == 2
+    assert {path: path.read_bytes() for path in before} == before

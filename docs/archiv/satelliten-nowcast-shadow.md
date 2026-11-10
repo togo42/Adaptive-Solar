@@ -541,6 +541,15 @@ Die Sourcekonfiguration ist bewusst vertraute Operator-Eingabe, keine
 Sandbox für fremde `ProxyCommand`-/`Match exec`-Anweisungen. Die zusätzliche
 CLI-Option erfordert keine Änderung der vorhandenen Dienstvorlage.
 
+Die explizite Sourcekonfiguration beziehungsweise die normale Benutzerdatei
+`~/.ssh/config` darf nicht als Relayausgabe gewählt werden. Site-JSON und
+Sourcekonfiguration bleiben vor dem ersten Transport und bis zum atomaren
+Veröffentlichen geschützte Eingaben, auch über Symlink-/Hardlinkaliase und bei
+einer erst während des Sourceabrufs entstehenden Kollision. Der unabhängige
+Nachreview fand die zuvor fehlende Einbindung der neuen Option in diesen
+Schreibschutz; die zusätzlichen CLI- und Direktaufruftests reproduzieren genau
+diesen Fehler ohne echte SSH-Verbindung.
+
 `tests/test_tooling_r3_regressions.py` prüft diese Grenzen mit synthetischen
 Archiv-/Mess-/Forecastdaten, einschließlich beider Eingabereihenfolgen,
 Sequenzneustart, zulässiger eindeutig neuer Receipts, tatsächlicher
