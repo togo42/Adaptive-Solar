@@ -11,6 +11,7 @@ from custom_components.adaptive_solar.const import MEASUREMENT_CONTRACT
 from custom_components.adaptive_solar.core.archive import ArchiveJournal, ArchiveStore, canonical_bytes
 from custom_components.adaptive_solar.core.models import InverterConfig, SiteConfig, StringConfig
 from custom_components.adaptive_solar.core.replay import timestamp
+from custom_components.adaptive_solar.core.shading import BeamShadeTable
 from custom_components.adaptive_solar.snapshots import config_fingerprints
 from scripts.monitor_mtg_shade import ARMS, _prediction, main, monitor
 
@@ -23,12 +24,15 @@ def inputs():
         {"cutoff": "2026-11-08T09:00:00+00:00", "start": "2026-11-08T09:00:00+00:00",
          "end": "2026-11-08T10:00:00+00:00", "inverter_id": "dc",
          "history_fingerprint": config_fingerprints(site)[1]}]}
-    points = [{"start": "2026-11-08T09:00:00+00:00", "end": "2026-11-08T10:00:00+00:00", "power_w": 1000}]
+    points = [{"start": "2026-11-08T09:00:00+00:00", "end": "2026-11-08T10:00:00+00:00", "power_w": 1000, "inverter_id": "dc"}]
     event = {"received_at": "2026-11-08T08:59:00+00:00", "sequence": 1, "event_id": "original",
         "payload": {"issued_at": "2026-11-08T08:58:59+00:00", "site": site.to_dict(),
             "software": {"source_sha256": "a" * 64},
-            "mtg_shade": {"inverter_id": "dc", "arms": {
-                name: {"points": deepcopy(points), "windows": {"total": 0}, "decision": {"accepted": False}}
+            "mtg_shade": {"inverter_id": "dc", "configuration": {"inverter_id": "dc"},
+                "output_type": "dc", "measurement_boundary": "dc_charge_controller_output", "arms": {
+                name: {"points": deepcopy(points), "table": BeamShadeTable().to_dict(),
+                       "windows": BeamShadeTable().window_diagnostics("dc", as_of=timestamp(plan["tasks"][0]["cutoff"])),
+                       "decision": None if name == "no_profile" else {"accepted": False}}
                 for name in ARMS}}}}
     intervals = [{"start": "2026-11-08T09:00:00+00:00", "end": "2026-11-08T09:30:00+00:00",
                   "energy_kwh": .5, "observed_at": "2026-11-08T09:30:00+00:00", "inverter_id": "dc",
@@ -159,7 +163,7 @@ def test_complete_primary_partial_counters_keep_symmetric_losses_and_gains_separ
                                        "observed_at": b.isoformat(), "energy_kwh": minutes / 60})
     for name, arm in events[0]["payload"]["mtg_shade"]["arms"].items():
         powers = (1000, 500, 1000) if name == "output_mtg" else (500, 1000, 500)
-        arm["points"] = [{"start": task["start"], "end": task["end"], "power_w": power}
+        arm["points"] = [{"start": task["start"], "end": task["end"], "power_w": power, "inverter_id": "dc"}
                          for task, power in zip(plan["tasks"], powers)]
     report = monitor(plan, events, measured)
     assert report["paired_tasks"] == 3
@@ -221,7 +225,7 @@ def test_whole_native_delta_error_does_not_invent_measurements_at_forecast_bound
     middle = start + timedelta(minutes=5)
     curve = ([(start, middle, 0), (middle, end, 3000)] if split_forecast else [(start, end, 1500)])
     for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
-        arm["points"] = [{"start": a.isoformat(), "end": b.isoformat(), "power_w": value} for a, b, value in curve]
+        arm["points"] = [{"start": a.isoformat(), "end": b.isoformat(), "power_w": value, "inverter_id": "dc"} for a, b, value in curve]
     before = deepcopy((plan, events, measured))
     report = monitor(plan, events, measured)
     assert report["rows"][0]["status"] == "complete"
@@ -235,7 +239,7 @@ def test_whole_native_delta_error_does_not_invent_measurements_at_forecast_bound
 def test_distinct_native_delta_errors_keep_absolute_squared_and_duration_weights():
     start = timestamp("2026-11-08T09:00:00+00:00")
     points = [{"start": (start + timedelta(minutes=a)).isoformat(),
-               "end": (start + timedelta(minutes=b)).isoformat(), "power_w": power}
+               "end": (start + timedelta(minutes=b)).isoformat(), "power_w": power, "inverter_id": "dc"}
               for a, b, power in ((0, 5, 0), (5, 10, 2000), (10, 30, 1000))]
     result = _prediction(points, [(start, start + timedelta(minutes=10), 500),
                                   (start + timedelta(minutes=10), start + timedelta(minutes=30), 2000)])
@@ -262,7 +266,7 @@ def test_original_measurement_parts_keep_their_own_errors_after_coalescing(coale
                                   "measurement_parts": [[p[key] for key in ("start", "end", "observed_at", "energy_kwh")]
                                                         for p in pieces]}]
     for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
-        arm["points"] = [{"start": a.isoformat(), "end": b.isoformat(), "power_w": power}
+        arm["points"] = [{"start": a.isoformat(), "end": b.isoformat(), "power_w": power, "inverter_id": "dc"}
                          for a, b, power in ((start, middle, 0), (middle, end, 3000))]
     result = monitor(plan, events, measured)
     for value in result["rows"][0]["arms"].values():
@@ -393,6 +397,10 @@ def test_future_or_unrelated_source_contradictions_do_not_invalidate_past_suppor
 
 def bind_site(plan, events, measured, site):
     events[0]["payload"]["site"] = site.to_dict()
+    target = next((inv for inv in site.inverters if inv.id == plan["tasks"][0]["inverter_id"]), None)
+    if target is not None:
+        events[0]["payload"]["mtg_shade"].update(output_type=target.output_type,
+                                                   measurement_boundary=target.measurement_boundary)
     plan["tasks"][0]["history_fingerprint"] = config_fingerprints(site)[1]
     for part in measured["intervals"]:
         part["source_binding"]["config_sha256"] = hashlib.sha256(canonical_bytes(site.to_dict())).hexdigest()
@@ -569,3 +577,93 @@ def test_future_overcap_revision_cannot_revoke_available_native_support():
     assert row["status"] == "complete"
     assert row["measurement_energy_rejections"] == 0
     assert row["actual_kwh"] == 1
+
+
+@pytest.mark.parametrize("name", ARMS)
+@pytest.mark.parametrize("mode", ["overlapping", "complementary", "foreign_only"])
+def test_foreign_arm_points_never_overlap_or_complete_the_selected_stage_support(name, mode):
+    plan, events, measured = inputs()
+    arm = events[0]["payload"]["mtg_shade"]["arms"][name]
+    foreign = {**deepcopy(arm["points"][0]), "inverter_id": "other", "power_w": 9000}
+    if mode == "complementary":
+        arm["points"][0]["end"] = "2026-11-08T09:30:00+00:00"
+        foreign["start"] = "2026-11-08T09:30:00+00:00"
+    if mode == "foreign_only":
+        arm["points"] = []
+    arm["points"].append(foreign)
+    before = deepcopy((plan, events, measured))
+    result = monitor(plan, events, measured)
+    row = result["rows"][0]
+    assert row["foreign_arm_points"][name] == 1
+    assert result["paired_tasks"] == int(mode == "overlapping")
+    if mode == "overlapping":
+        assert row["status"] == "partial_support"
+        assert row["arms"][name]["power_mae_w"] == pytest.approx(0)
+        assert row["arms"][name]["forecast_kwh"] == pytest.approx(59 / 60)
+    else:
+        assert row["status"] == "missing_common_forecast_support"
+        assert row["arms"] == {}
+    assert (plan, events, measured) == before
+
+
+@pytest.mark.parametrize("name", ARMS)
+@pytest.mark.parametrize("identity", [None, False, 0, [], {}, "", " dc", "dc "])
+def test_each_arm_requires_an_explicit_valid_point_stage_id(name, identity):
+    plan, events, measured = inputs()
+    point = events[0]["payload"]["mtg_shade"]["arms"][name]["points"][0]
+    if identity is None:
+        del point["inverter_id"]
+    else:
+        point["inverter_id"] = identity
+    with pytest.raises(ValueError, match="explicit stage IDs"):
+        monitor(plan, events, measured)
+
+
+def test_duplicate_target_cells_remain_ambiguous_after_foreign_stage_filtering():
+    plan, events, measured = inputs()
+    arm = events[0]["payload"]["mtg_shade"]["arms"]["output_mtg"]
+    arm["points"].extend((deepcopy(arm["points"][0]), {**arm["points"][0], "inverter_id": "other"}))
+    with pytest.raises(ValueError, match="ambiguous forecast interval support"):
+        monitor(plan, events, measured)
+
+
+@pytest.mark.parametrize("where", ["configuration", "arm", "windows", "decision", "nested_window", "nested_decision"])
+def test_explicit_foreign_metadata_identity_is_not_published_as_target_evidence(where):
+    plan, events, measured = inputs()
+    mtg = events[0]["payload"]["mtg_shade"]
+    arm = mtg["arms"]["output_mtg"]
+    if where == "configuration":
+        mtg[where]["inverter_id"] = "other"
+    elif where == "arm":
+        arm["inverter_id"] = "other"
+    elif where.startswith("nested_"):
+        arm["windows" if where == "nested_window" else "decision"]["nested"] = [{"inverter_id": "other"}]
+    else:
+        arm[where]["inverter_id"] = "other"
+    with pytest.raises(ValueError, match="contradictory MTG metadata stage"):
+        monitor(plan, events, measured)
+
+
+@pytest.mark.parametrize("field", ["inverters", "released", "unqualified_legacy"])
+def test_foreign_stage_table_membership_cannot_be_attached_to_target_arm(field):
+    plan, events, measured = inputs()
+    events[0]["payload"]["mtg_shade"]["arms"]["output_mtg"]["table"][field] = {"other": {}}
+    with pytest.raises(ValueError, match="contradictory MTG table stage"):
+        monitor(plan, events, measured)
+
+
+@pytest.mark.parametrize("field,value", [("output_type", "ac"), ("measurement_boundary", "ac_inverter_output")])
+def test_top_level_mtg_output_identity_must_match_the_bound_forecast_stage(field, value):
+    plan, events, measured = inputs()
+    events[0]["payload"]["mtg_shade"][field] = value
+    with pytest.raises(ValueError, match="contradictory MTG output boundary"):
+        monitor(plan, events, measured)
+
+
+def test_unscored_multistage_raw_checkpoint_does_not_masquerade_as_arm_metadata():
+    plan, events, measured = inputs()
+    mtg = events[0]["payload"]["mtg_shade"]
+    mtg["raw_result"] = {"points": [{"inverter_id": "other", "power_w": 9000}]}
+    result = monitor(plan, events, measured)
+    assert result["paired_tasks"] == 1
+    assert result["rows"][0]["foreign_arm_points"] == dict.fromkeys(ARMS, 0)

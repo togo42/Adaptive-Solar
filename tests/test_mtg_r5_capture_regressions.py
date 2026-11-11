@@ -322,17 +322,29 @@ def test_same_raw_value_requalification_is_a_noop_for_every_permutation(order, e
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize("late_axis", ["received", "validated"])
 @pytest.mark.parametrize("first_curtailed", [False, True])
-def test_changed_qualified_raw_conflicts_only_when_both_availability_axes_are_known(reverse, late_axis, first_curtailed):
+def test_changed_raw_conflicts_at_receipt_while_positive_label_waits_for_both_axes(reverse, late_axis, first_curtailed):
     first = actual_capture(curtailed=first_curtailed)
     kwargs = {"received": START + 3 * HOUR, "validated": START + 3 * HOUR}
     kwargs[late_axis] = START + 6 * HOUR
     second = actual_capture(change=2, curtailed=not first_curtailed, **kwargs)
     originals = [first, second][::-1] if reverse else [first, second]
-    before = capture.actual_records_from_captures(originals, as_of=START + 6 * HOUR - timedelta(microseconds=1))
+    frozen = deepcopy(originals)
+    raw_known = capture.utc(second["retrieved_at"])
+    label_known = max(raw_known, capture.utc(second["quality"]["provenance"]["validated_at"]))
+    before = capture.actual_records_from_captures(originals, as_of=raw_known - timedelta(microseconds=1))
     assert len(before) == 1 and before[0]["curtailed"] is first_curtailed
     assert before[0]["power_w"] == (None if first_curtailed else 1000)
-    with pytest.raises(capture.CaptureError, match="Conflicting actual revisions"):
-        capture.actual_records_from_captures(originals, as_of=START + 6 * HOUR)
+    for cutoff in {raw_known, label_known}:
+        with pytest.raises(capture.CaptureError, match="Conflicting actual revisions"):
+            capture.actual_records_from_captures(originals, as_of=cutoff)
+    # Explicit selection of the new raw alone cannot expose its energy or
+    # neutral marker before BOTH raw receipt and quality availability.
+    assert capture.actual_records_from_captures([second], as_of=label_known - timedelta(microseconds=1)) == []
+    selected, = capture.actual_records_from_captures([second], as_of=label_known)
+    assert selected["observed_at"] == label_known.isoformat()
+    assert selected["curtailed"] is not first_curtailed
+    assert selected["power_w"] == (2000 if first_curtailed else None)
+    assert originals == frozen
 
 
 def test_different_scope_or_hour_is_not_a_raw_revision_conflict():

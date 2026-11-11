@@ -69,6 +69,9 @@ def _validate_mtg_provenance(value, site):
 
 def make_snapshot(result, start, end, site: SiteConfig):
     """Freeze full-precision native energies and their complete absolute-hour curve together."""
+    start, end = utc_time(start, "start"), utc_time(end, "end")
+    if end <= start:
+        raise ValueError("end must follow start")
     energies = {inv.id: result.energy_kwh(start, end, inv.id) for inv in site.inverters}
     if any(value is None for value in energies.values()):
         return None

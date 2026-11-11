@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
 
 from freezegun import freeze_time
 import pytest
@@ -49,6 +50,24 @@ def test_native_curve_covers_true_local_day_and_matches_daily_total(day, hours):
     assert sum(p["energy_kwh"] for p in total) == pytest.approx(sum(snapshot["energies"].values()))
     if hours == 25:
         assert total[2]["start"] != total[3]["start"]  # both local 02:00 folds
+
+
+
+@pytest.mark.parametrize("day,hours", [("2026-03-29", 23), ("2026-10-25", 25)])
+def test_local_day_boundaries_make_validate_roundtrip_uses_absolute_hours(day, hours):
+    config = site()
+    start, end, result = forecast(config, day)
+    zone = ZoneInfo(config.timezone)
+    snapshot = make_snapshot(result, start.astimezone(zone), end.astimezone(zone), config)
+    clean, metadata = validate_snapshot(day, snapshot, provenance(config), config)
+    assert clean == make_snapshot(result, start, end, config)
+    assert metadata == provenance(config)
+    for inverter in config.inverters:
+        cells = clean["forecast"][inverter.id]
+        assert len(cells) == hours
+        assert all(datetime.fromisoformat(cell["end"]) - datetime.fromisoformat(cell["start"]) == timedelta(hours=1)
+                   for cell in cells)
+        assert sum(cell["energy_kwh"] for cell in cells) == pytest.approx(clean["energies"][inverter.id])
 
 
 def test_incomplete_forecast_cannot_create_a_full_day_curve():
@@ -161,3 +180,43 @@ async def test_corrupt_optional_store_sibling_preserves_legacy_snapshot(hass, cu
             "daily_snapshot_curves": curves}, same_history=True)
         assert coordinator.daily_snapshots == {"2026-06-01": legacy}
         await coordinator.async_close()
+
+
+@pytest.mark.parametrize("field", ["start", "end"])
+@pytest.mark.parametrize("value", [None, "2026-10-25T00:00:00+02:00", datetime(2026, 10, 25)])
+def test_snapshot_boundaries_require_actual_timezone_aware_datetimes(field, value):
+    config = site()
+    start, end, result = forecast(config, "2026-10-25")
+    bounds = {"start": start, "end": end}
+    bounds[field] = value
+    with pytest.raises(ValueError, match=field + " must be timezone-aware"):
+        make_snapshot(result, bounds["start"], bounds["end"], config)
+
+
+@pytest.mark.parametrize("mode", ["reversed_day", "same_instant", "reversed_fold"])
+def test_snapshot_boundaries_are_ordered_by_absolute_instant(mode):
+    config = site()
+    start, end, result = forecast(config, "2026-10-25")
+    zone = ZoneInfo(config.timezone)
+    if mode == "reversed_day":
+        start, end = end.astimezone(zone), start
+    elif mode == "same_instant":
+        end = start.astimezone(zone)
+    else:
+        start = datetime(2026, 10, 25, 2, 30, tzinfo=zone, fold=1)
+        end = datetime(2026, 10, 25, 2, 30, tzinfo=zone, fold=0)
+    with pytest.raises(ValueError, match="end must follow start"):
+        make_snapshot(result, start, end, config)
+
+
+def test_distinct_folds_with_equal_wall_time_form_one_real_hour():
+    config = site()
+    _, _, result = forecast(config, "2026-10-25")
+    zone = ZoneInfo(config.timezone)
+    start = datetime(2026, 10, 25, 2, 30, tzinfo=zone, fold=0)
+    end = datetime(2026, 10, 25, 2, 30, tzinfo=zone, fold=1)
+    snapshot = make_snapshot(result, start, end, config)
+    for inv in config.inverters:
+        cell, = snapshot["forecast"][inv.id]
+        assert datetime.fromisoformat(cell["end"]) - datetime.fromisoformat(cell["start"]) == timedelta(hours=1)
+        assert cell["energy_kwh"] == snapshot["energies"][inv.id] == result.energy_kwh(start, end, inv.id)

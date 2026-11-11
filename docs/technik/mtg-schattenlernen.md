@@ -369,6 +369,17 @@ mit der vollständigen Messdauer. Prognosezellgrenzen erzeugen keine gemessenen
 Teilwerte. Gegenläufige Fehler verschiedener tatsächlicher Messdeltas bleiben
 in MAE/RMSE erhalten; fehlender Forecastsupport lässt das ganze Delta ungepaart.
 
+Der native Producer serialisiert jeden MTG-Arm bereits ausschließlich für seine
+Zielstufe; echte `ForecastPoint`-Originale tragen dafür `inverter_id`. Der Monitor
+verlangt diese explizite gültige Kennung und filtert **vor** Kurvenprüfung und
+Integration auf die Aufgabenstufe. Fremde Stufen dürfen weder überlappen noch
+eine Ziellücke schließen; `foreign_arm_points` zählt die ausgeschlossenen Zellen.
+Fehlende/untypisierte Kennungen und widersprüchliche explizite Metadaten-IDs
+werden abgewiesen. Tabellen dürfen nur die Zielstufe führen. Fenster und
+Aufnahmeentscheidungen bleiben unveränderte, vom Producer unter dem Arm
+gespeicherte Einzelstufenmetadaten; ihnen werden keine fehlenden IDs erfunden.
+Der separate mehrstufige `raw_result`-Checkpoint liefert keinen Armsupport.
+
 Vor Bewertung wird die erwartete physische Identität mit der eingefrorenen
 Forecastkonfiguration verglichen. Jedes verwendete Messdelta benötigt seine
 originale `source_binding` mit `schema=1`, `energy_entity_id`, `config_sha256`

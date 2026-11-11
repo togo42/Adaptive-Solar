@@ -183,8 +183,12 @@ async def test_real_export_freezes_three_same_origin_arms_and_independent_table_
             assert raw["input"]["power_time"] == corrected["input"]["power_time"] == NOW.isoformat()
             assert raw["accepted"] and corrected["accepted"]
             assert corrected["input"]["ghi_w_m2"] > raw["input"]["ghi_w_m2"]
+            from scripts.monitor_mtg_shade import _arm_points
+
             for arm in frozen["arms"].values():
                 assert arm["windows"]["evaluated_at"] == NOW.isoformat()
+                assert all(point["inverter_id"] == frozen["inverter_id"] for point in arm["points"])
+                assert _arm_points(arm, frozen["inverter_id"]) == arm["points"]
                 assert all(point["power_w"] == point["baseline_w"] and point["lower_w"] is None for point in arm["points"])
             assert payload["result"]["points"] == json.loads(json.dumps([
                 {"start": p.start.isoformat(), "end": p.end.isoformat(), "inverter_id": p.inverter_id,

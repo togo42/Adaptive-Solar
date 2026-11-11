@@ -14,6 +14,11 @@ mit `start`, `end` und `energy_kwh`. Jede Zelle integriert ausschliesslich
 die bereits ausgegebene native Intervallenergie des gleichen Laufs, ohne
 Rundung und ohne erneute Physik-/Wetterberechnung. Beginn/Ende sind absolute
 UTC-Zeitpunkte; lokale 23-/25-Stunden-Tage behalten ihre tatsaechliche Dauer.
+Der Snapshothelfer akzeptiert zeitzonenbewusste lokale oder UTC-Grenzen und
+normalisiert sie vor Energiepruefung und Rasterbildung auf UTC. Die Reihenfolge
+richtet sich nach den absoluten Zeitpunkten, auch bei doppelt vorkommenden
+lokalen Uhrzeiten. Naive oder ungueltige Zeitangaben und Grenzen mit
+`end <= start` werden abgewiesen.
 Die letzte Zelle eines Tages darf kuerzer sein, falls die Zeitzone das verlangt.
 Pro Anlage und Tag sind hoechstens 26 Zellen erlaubt. Die Summe muss bis auf
 Float-Rechenrundung (`1e-12` absolut/relativ) zur gespeicherten Tagesenergie

@@ -150,6 +150,12 @@ Runtime-Tracecode; keine produktiven Eingriffe, externen Aufrufe oder Commits.
 
 ## R2: Rohrevisionen vor jeder Statuspräferenz prüfen
 
+Dieser Abschnitt beschreibt ausdrücklich den damaligen R2-Prüfstand mit
+bereits qualifizierten Records. Seine Originalbefunde, Zähler und Bindungen
+bleiben historisch. Der spätere Abschnitt **Zielrohrevisionen ab Rohreceipt**
+korrigiert die damals noch engere Konfliktverfügbarkeit; die damalige
+Qualitätswartezeit gilt weiterhin für Labels, nicht für rohe Gegenrevisionen.
+
 Der unabhängige Nachreview bestätigte **CAP-R5-REV-001 (P2)** im ersten Fix:
 Der Wechsel zwischen neutralem Abregelungsmarker und positivem Istwert verließ
 die Auswahl vor dem Rohwertvergleich. Bei drei Captures mit Rohenergien
@@ -237,3 +243,32 @@ Differenzial-/Projektionassertions bleiben unverändert. Ein neuer Quellenpin
 allein beweist keine Parität: Der native Lauf muss danach tatsächlich beide
 Verträge und ihre Ergebnisvergleiche ausführen. Der ursprüngliche gestoppte
 Lauf bleibt ein negativer Originalbeleg und wird nicht überschrieben.
+
+## Zielrohrevisionen ab Rohreceipt
+
+Die Familienkorrektur vom 11.11.2026 erweitert den damaligen R2-Satz bereits
+qualifizierter Records um vollständige, metadatengültige rohe Zielstunden.
+Sobald ein widersprechender Rohwert tatsächlich empfangen wurde, verlangt ein
+sonst exponiertes positives Label oder neutraler Abregelungsmarker eine
+explizite Archivselektion. Die Gegenrevision wartet nicht auf eine fehlende
+oder nachzeitige positive Qualitätsmaske. Vor dem echten Rohreceipt bleibt
+sie für historische `as_of`-Cutoffs unsichtbar. Ein rein rohes Archiv erzeugt
+weiterhin keine Labels; auch die explizit gewählte neue Revision bleibt bis
+`max(retrieved_at, validated_at)` ohne freigegebene Energie oder Marker.
+
+Die aktualisierte R5-Regression
+`test_changed_raw_conflicts_at_receipt_while_positive_label_waits_for_both_axes`
+prüft beide Eingabereihenfolgen, beide Statusrichtungen und beide späten
+Verfügbarkeitsachsen getrennt: alter Wert vor Rohreceipt, Konflikt ab Rohreceipt,
+neue Einzelrevision ohne Label vor ihrer tatsächlichen Qualitätsverfügbarkeit
+und korrektes Label beziehungsweise neutraler Marker danach. Eingabecaptures
+bleiben unverändert. Die übrigen R5-Fälle für gleiche Rohwerte, Scope-/Stundentrennung,
+Qualitätskonflikte, Vorläufer, DST und unveröffentlichte CLI-Konfliktberichte
+behalten ihren Vertrag. Die ergänzende vollständige Rohstundenfamilie steht in
+`tests/test_actual_raw_revisions.py`; maßgeblich ist der aktuelle
+[Recorder-Revisionsvertrag](benchmark-aufnahme.md).
+
+Die ursprünglichen blockierten Reviews, fehlgeschlagenen Gesamtläufe und
+historischen R2-Nachweise werden dadurch weder ersetzt noch nachträglich als
+vollständig bezeichnet. Der Testabgleich erweitert keine Qualitätsfreigabe,
+verändert kein Gate und ist keine produktive Abnahme.

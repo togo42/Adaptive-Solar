@@ -400,3 +400,19 @@ auf frühere Cutoffs. Der getrennte Vorgängerstundenvertrag bleibt erhalten.
 Die Familienregressionen stehen zusätzlich in
 `tests/test_actual_raw_revisions.py`; ältere R5-Nachweise beschreiben noch die
 damalige engere Menge bereits qualifizierter Revisionswerte.
+
+Der abschließende Eingabeabgleich härtet außerdem die Stufenidentität der
+Armkurven: Jede verwendete ForecastPoint-Zeile benötigt ihre echte
+`inverter_id`; fremde Stufen dürfen keine Lücke der Zielstufe schließen. Der
+HA-Schreiber filtert diese Zeilen bereits nach Zielstufe. Die zusätzliche
+Prüfung sichert den eigenständigen Archivleser gegen widersprüchliche Eingaben,
+sie beschreibt keinen normalen Mehrstufenfehler dieses Schreibers.
+
+`make_snapshot` normalisiert bewusst übergebene lokale Tagesgrenzen vor
+Rasterbildung und Reihenfolgeprüfung auf UTC. Beide DST-Tage erhalten damit
+23 beziehungsweise 25 vollständige absolute Stunden und einen gültigen
+Snapshot-Roundtrip. Der bestehende Coordinatorcaller übergab bereits UTC;
+dies ist eine Absicherung des öffentlichen Helpers, keine rückwirkende
+Behauptung eines produktiven Tagesarchivausfalls. Die älteren R5-Zeitachsencases
+sind mit dem neuen Rohreceiptvertrag abgeglichen; positive Freigabe und
+Vorgängerstunden-Recovery bleiben eigenständige Bedingungen.

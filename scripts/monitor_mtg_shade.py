@@ -81,6 +81,42 @@ def _measurement_identity(part, expected):
     return "matched", None
 
 
+def _metadata_stage(value, stage):
+    """Reject explicit contradictory IDs without inventing absent metadata."""
+    if isinstance(value, dict):
+        if "inverter_id" in value and value["inverter_id"] != stage:
+            raise ValueError("contradictory MTG metadata stage")
+        for item in value.values():
+            _metadata_stage(item, stage)
+    elif isinstance(value, list):
+        for item in value:
+            _metadata_stage(item, stage)
+
+
+def _arm_points(arm, stage):
+    """Native arms are stage-scoped; foreign points never supply target support."""
+    if (not isinstance(arm, dict) or not isinstance(arm.get("points"), list)
+            or not isinstance(arm.get("windows"), dict)
+            or "decision" not in arm or arm["decision"] is not None and not isinstance(arm["decision"], dict)):
+        raise ValueError("invalid MTG arm")
+    _metadata_stage({key: value for key, value in arm.items() if key != "points"}, stage)
+    if "table" in arm:
+        table = arm["table"]
+        if not isinstance(table, dict):
+            raise ValueError("invalid MTG arm table")
+        for key in ("inverters", "released", "unqualified_legacy"):
+            if key in table and (not isinstance(table[key], dict) or set(table[key]) - {stage}):
+                raise ValueError("contradictory MTG table stage")
+    selected = []
+    for point in arm["points"]:
+        identity = point.get("inverter_id") if isinstance(point, dict) else None
+        if not isinstance(identity, str) or not identity.strip() or identity != identity.strip():
+            raise ValueError("MTG arm points require explicit stage IDs")
+        if identity == stage:
+            selected.append(point)
+    return selected
+
+
 def _summary(rows):
     """Task-weighted descriptive energy errors, never a statistical acceptance."""
     comparisons = {}
@@ -168,6 +204,16 @@ def monitor(plan, events, measured):
         elif stage not in measured_rows:
             row["status"] = "missing_measurements"
         else:
+            if "configuration" in mtg:
+                if not isinstance(mtg["configuration"], dict):
+                    raise ValueError("invalid MTG configuration metadata")
+                _metadata_stage(mtg["configuration"], stage)
+            if any(key in mtg and mtg[key] != value for key, value in (
+                    ("output_type", inverter.output_type), ("measurement_boundary", inverter.measurement_boundary))):
+                raise ValueError("contradictory MTG output boundary")
+            arm_points = {name: _arm_points(mtg["arms"][name], stage) for name in ARMS}
+            row["foreign_arm_points"] = {name: len(mtg["arms"][name]["points"]) - len(points)
+                                         for name, points in arm_points.items()}
             expected = {"schema": 1, "energy_entity_id": inverter.energy_entity_id,
                         "config_sha256": hashlib.sha256(canonical_bytes(payload["site"])).hexdigest(),
                         "producer_sha256": producer}
@@ -218,7 +264,7 @@ def monitor(plan, events, measured):
                 duration = sum((b - a).total_seconds() for a, b, _ in support)
                 coverage = duration / (end - start).total_seconds()
                 actual = sum(part["energy_kwh"] for _, _, part in native)
-                scores = {name: _prediction(mtg["arms"][name]["points"], support) if support else None for name in ARMS}
+                scores = {name: _prediction(arm_points[name], support) if support else None for name in ARMS}
                 if not support or any(value is None for value in scores.values()):
                     row["status"] = "missing_common_forecast_support"
                 else:
