@@ -321,3 +321,31 @@ Capture-Reihenfolge verglichen. Spätere Evidenz bleibt bis zu ihrer tatsächlic
 Verfügbarkeit wirkungslos. Die ursprünglichen negativen Belege bleiben erhalten.
 Gezielte Tests und Nachreviews ersetzen keine abschließende integrierte
 Quell-/Paketprüfung oder neue externe Annahme des resultierenden Standes.
+
+## 10. R6: zwei Codekorrekturen, drei Gegenbeweise und eine Transportgrenze
+
+Die R6-Serie auf `63051b91383895180b84c978858fceda0b5e88c3` bleibt
+**blocked_series**: sechs Findings, neun gültige native Kontextaudits,
+keine Auditfehler, Tools oder Compaction. Die folgenden lokalen Einordnungen
+vom 11.11.2026 ändern das Originalurteil nicht. Die drei Korrekturpakete sind
+nach separaten unabhängigen Nachprüfungen zusammengeführt; der neue integrierte
+Quell-/Test-/Paketstand und eine nächste externe Serienannahme sind eigene,
+noch nicht durch diese Familiennachweise erbrachte Prüfungen.
+
+| Partition / ID | Einordnung und resultierender Vertrag |
+| --- | --- |
+| learning-interfaces / AS-001 | Als behauptete Zukunftsleakage widerlegt: Eine Messung um 10:04 kann bei tatsächlicher Lernentscheidung und Wetterempfang um 10:05 kalibriert werden. `available_at=10:05` hält die Probe vorher unsichtbar. Den Cutoff auf die Messzeit zu verschieben würde zusätzlich Wetteraltersgates verändern. [Zeitgegenproben](mtg-r6-endpunktpruefung.md#as-001-keine-probezeit-vintagepolitik-hinzufügen). |
+| learning-interfaces / AS-002 | Bestätigt und korrigiert: Der gemeinsame Join prüft Minimum und Maximum aller positiv zum gemessenen Support beitragenden Schattenfaktoren. Nichttransitive Erstzellvergleiche lassen keine Spanne über 0,10 mehr durch; reine Gapzellen liefern weder Werte noch Sperrgründe. Ganze Messdeltas, Zeit-/Phasen-/Quellengates bleiben erhalten. [Endpunktnachweis](mtg-r6-endpunktpruefung.md). |
+| learning-interfaces / AS-003 | Bestätigt und korrigiert: Der Radius verwendet das veröffentlichte Trainingsmodell, nicht frühere Teilfits. Die erste gewählte Kalibrierorigin muss alle Trainingslabels bereits kennen; Stunden-/Tagesstützung wird danach erneut geprüft. Sonst bleibt die aktive Punktprognose ohne Band. Aktivierungsreplay und Punktmodell sind unverändert. [Kalibriervertrag](mtg-r6-kalibrierpruefung.md). |
+| tooling / AS-001 | Unter dem bestehenden Vertrag widerlegt: `task_mean_power_*` bewertet Fehler vollständiger, gemeinsam gestützter Aufgabenmittel, nicht native Stückfehler. Nur für solche vollständigen Tasks entspricht die nominelle UTC-Dauer dem gemessenen Support. Fehler zwischen Tasks bleiben in MAE/RMSE erhalten. Keine Änderung des Schätzgegenstands. [Gegenproben](mtg-r6-transferpruefung.md#aufgabenmittel-behaupteten-metrikfehler-widerlegen). |
+| selection-interfaces / AS-001 | Begrenzte Lieferlücke bestätigt, auch beim Relay-Zieltransport. Ein Quellfehlerhandoff ersetzt HA-Bytes nur bei erreichbarem Ziel; ein weiterer SSH-Write kann einen Zielausfall nicht garantiert schließen. Fehlendes ACK kann auch nach Ersetzung auftreten. Ursprüngliche Zell-/Receiptaltersgrenzen bleiben wirksam, eine noch zulässige alte Zelle kann aber eine unveränderliche Viertelstundenprobe liefern. Tests/Dokumentation statt einer unmöglichen Zustellgarantie; kein neuer Retry oder Watchdog. [Transportgrenze](mtg-r6-transferpruefung.md#transport-bestätigte-grenze-keine-garantierte-ersetzung-bei-zielausfall). |
+| integration / AS-001 | Als Verletzung des aktuellen operativen Vergleichsvertrags widerlegt: `adaptive` bezeichnet die ausgegebene Politik einschließlich Fallbacks, kein unveränderliches Einzelmodell. RAW-Early-Bias fehlt auf der MTG-Stufe ausdrücklich. Der Identitätsverlust im Kompaktarchiv bleibt real: `comparison_v1` allein erlaubt keinen isolierten MTG-Modellnachweis. Keine rückwirkende Phasenetikettierung oder automatische Änderung der bewerteten Kohorte. [Quellenvertrag](../technik/model-comparison-archive.md#quellen-und-bindung), [Shadow-Ausschluss](../technik/mtg-schattenlernen.md#3-drei-getrennte-tabellen-und-ehrlicher-prognosevergleich). |
+
+Die unabhängigen Familiennachprüfungen führten 834 plus 127 Endpointfälle,
+456 Kalibrierfälle sowie 445 unterschiedliche Transport-/Aufgabenmittelfälle
+ohne Fehler oder Skips aus. Diese getrennten Läufe überlappen bestehende Tests;
+ihre Summe ist kein neuer Gesamtsuitenenner. Die Umgebung war Core 2026.10.4
+mit Testplugin 0.13.375, nicht eine vollständige Core-2026.11.1-Prüfung.
+Weder physische Quellenqualität noch produktive Aktivierung, zukünftige
+Banddeckung oder empirische Überlegenheit folgen daraus. Dienstevorlagen
+und historische Readbacks sind keine aktuelle Installationsbestätigung.

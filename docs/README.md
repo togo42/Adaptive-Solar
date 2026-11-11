@@ -96,6 +96,8 @@ privaten Archivhost voraus; die Prognoseintegration benötigt diesen Host nicht.
 - [MTG-Reviewkorrekturen](entwicklung/mtg-review-korrekturen.md): bestätigte Fehler, native Gegenbeweise und erhaltene Verfügbarkeitsverträge des lokalen Builds 0.2.25; keine neue Serienabnahme.
 - [MTG-Lernzeitprüfung](entwicklung/mtg-lernzeit-pruefung.md): trainingsgebundene Schattenphasen, kausale Holdouts und abgegrenzte Zellmittel-/Nowcasttests.
 - [R6-Kalibrierprüfung](entwicklung/mtg-r6-kalibrierpruefung.md): Radius des tatsächlich veröffentlichten Trainingsmodells mit unverändertem kausalem Aktivierungsreplay und konservativer Issue-Verfügbarkeit.
+- [R6-Endpunktprüfung](entwicklung/mtg-r6-endpunktpruefung.md): gesamte Schattenfaktorspanne ausschließlich beitragender Messstützzellen, ohne neue Lücken- oder Tagesgates.
+- [R6-Transport und Aufgabenmittel](entwicklung/mtg-r6-transferpruefung.md): bestätigte Zustellgrenzen, unbestätigte Rückmeldung und Gegenproben zum dokumentierten TaskMean-Maß.
 - [R4-DST-Prüfung](entwicklung/mtg-r4-dst-pruefung.md): echte SPA-Nachbartage, widerlegter Indexbefund und verstärkte Frühjahrslückenprüfung.
 - [R4-Reviewauditfehler](entwicklung/mtg-r4-reviewaudit.md): belegte Kapazitäts-/Transportfehler, unverändert strikte Ablehnung und keine automatische Wiederholung.
 - [R4-Quellen- und Lernzeitprüfung](entwicklung/mtg-r4-laufzeitpruefung.md): getrennte Quellen-/Modellierungsgrenzen, tatsächliche Historienstützung, MTG-Rollenbindung und kausale Join-/Fit-Aufrufer.

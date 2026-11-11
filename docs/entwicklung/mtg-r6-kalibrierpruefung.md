@@ -3,8 +3,11 @@
 Stand: 11.11.2026, isolierte Entwicklungsbasis
 `63051b91383895180b84c978858fceda0b5e88c3`, lokaler Build 0.2.25.
 Nur `learning-interfaces / AS-003` der R6-Teilreviewserie wird hier behandelt.
-Dies ist keine integrierte Änderung, produktive Freigabe oder neue externe
-Serienabnahme; andere R6-Befunde bleiben davon unberührt.
+Dieser Bericht hält den isolierten Autorenprüfstand vor der Integration fest,
+nicht eine produktive Freigabe oder neue externe Serienabnahme. Der spätere
+[R6-Gesamtabgleich](mtg-review-korrekturen.md#10-r6-zwei-codekorrekturen-drei-gegenbeweise-und-eine-transportgrenze)
+trennt die unabhängige Nachprüfung und Zusammenführung von der Gesamtabnahme;
+andere R6-Befunde sind nicht durch diesen Einzelbericht abgenommen.
 
 ## Bestätigter Fehler und eingegrenzte Behauptung
 
