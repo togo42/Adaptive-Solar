@@ -44,7 +44,7 @@ CURRENT_CONTRACT = {
     **PREVIOUS_CONTRACT,
     # Mapping/DST and raw-revision selection remain downstream Python gates;
     # configuration factory and capture normalization APIs are unchanged.
-    "scripts/capture_actuals.py": "6787b6f92e35537371bb4d15cb5e04a1f4581ae72c17c8663d711079a49630f4",
+    "scripts/capture_actuals.py": "dd97e0ba7d402f566e73729e4c5f40c218f4c1946e8689ede6b8e422b2b0ab57",
     "custom_components/adaptive_solar/core/actual_quality.py": "8ada5305a042b2884affbe3067c6a711d3fb6b1176caa3af7251c4e445947b0b",
 }
 

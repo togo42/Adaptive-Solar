@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import replace
 from datetime import timedelta
 import hashlib
+from itertools import product
 import json
 
 import pytest
@@ -595,11 +596,11 @@ def test_foreign_arm_points_never_overlap_or_complete_the_selected_stage_support
     result = monitor(plan, events, measured)
     row = result["rows"][0]
     assert row["foreign_arm_points"][name] == 1
-    assert result["paired_tasks"] == int(mode == "overlapping")
-    if mode == "overlapping":
+    assert result["paired_tasks"] == int(mode != "foreign_only")
+    if mode != "foreign_only":
         assert row["status"] == "partial_support"
         assert row["arms"][name]["power_mae_w"] == pytest.approx(0)
-        assert row["arms"][name]["forecast_kwh"] == pytest.approx(59 / 60)
+        assert row["arms"][name]["forecast_kwh"] == pytest.approx(59 / 60 if mode == "overlapping" else .5)
     else:
         assert row["status"] == "missing_common_forecast_support"
         assert row["arms"] == {}
@@ -667,3 +668,224 @@ def test_unscored_multistage_raw_checkpoint_does_not_masquerade_as_arm_metadata(
     result = monitor(plan, events, measured)
     assert result["paired_tasks"] == 1
     assert result["rows"][0]["foreign_arm_points"] == dict.fromkeys(ARMS, 0)
+
+
+def quarter_inputs(shape="native"):
+    plan, events, measured = cap_inputs()
+    start = timestamp(plan["tasks"][0]["start"])
+    template = measured["intervals"][0]
+    pieces = [{**deepcopy(template), "start": (start + timedelta(minutes=15 * index)).isoformat(),
+               "end": (start + timedelta(minutes=15 * (index + 1))).isoformat(),
+               "observed_at": (start + timedelta(minutes=15 * (index + 1))).isoformat(),
+               "energy_kwh": (index + 1) / 8} for index in range(4)]
+    if shape == "opaque":
+        for part in pieces:
+            for key in ("measurement_contract", "continuity_id", "boundary_reason"):
+                part.pop(key, None)
+    measured["intervals"] = pieces
+    if shape == "coalesced":
+        measured["intervals"] = [{**pieces[0], "end": pieces[-1]["end"], "observed_at": pieces[-1]["observed_at"],
+                                  "energy_kwh": sum(part["energy_kwh"] for part in pieces),
+                                  "measurement_parts": [[part[key] for key in ("start", "end", "observed_at", "energy_kwh")]
+                                                        for part in pieces]}]
+    return plan, events, measured, pieces
+
+
+def mask_forecasts(events, pieces, masks):
+    for name, mask, power in zip(ARMS, masks, (1000, 900, 1100), strict=True):
+        events[0]["payload"]["mtg_shade"]["arms"][name]["points"] = [
+            {"start": part["start"], "end": part["end"], "inverter_id": "dc", "power_w": power}
+            for index, part in enumerate(pieces) if mask & (1 << index)]
+
+
+def test_all_three_arm_support_masks_preserve_exact_common_original_deltas_and_task_denominator():
+    plan, events, measured, pieces = quarter_inputs()
+    for masks in product(range(16), repeat=3):
+        mask_forecasts(events, pieces, masks)
+        result = monitor(plan, events, measured)
+        row = result["rows"][0]
+        common = masks[0] & masks[1] & masks[2]
+        selected = [index for index in range(4) if common & (1 << index)]
+        assert result["planned_tasks"] == 1
+        assert result["paired_tasks"] == bool(common), masks
+        assert row["forecast_unpaired_deltas"] == 4 - len(selected)
+        assert row["forecast_unpaired_seconds"] == 900 * (4 - len(selected))
+        assert row["forecast_unpaired_kwh"] == pytest.approx(sum((i + 1) / 8 for i in range(4) if i not in selected))
+        assert row["forecast_missing_by_arm"] == dict(zip(ARMS, (4 - mask.bit_count() for mask in masks), strict=True))
+        if not common:
+            assert row["status"] == "missing_common_forecast_support" and row["arms"] == {}
+            continue
+        assert row["status"] == ("complete" if common == 15 else "partial_support")
+        assert row["measured_seconds"] == 900 * len(selected)
+        assert row["coverage"] == len(selected) / 4
+        assert row["actual_kwh"] == pytest.approx(sum((i + 1) / 8 for i in selected))
+        assert row["primary_support_eligible"] == (common == 15)
+        for name, power in zip(ARMS, (1000, 900, 1100), strict=True):
+            errors = [power - (i + 1) * 500 for i in selected]
+            assert row["arms"][name]["forecast_kwh"] == pytest.approx(power * len(selected) / 4000)
+            assert row["arms"][name]["power_mae_w"] == pytest.approx(sum(map(abs, errors)) / len(errors))
+            assert row["arms"][name]["power_rmse_w"] == pytest.approx((sum(e * e for e in errors) / len(errors)) ** .5)
+        assert result["support_groups"]["complete"]["paired_tasks"] == (common == 15)
+        assert result["support_groups"]["partial"]["paired_tasks"] == (common != 15)
+
+
+@pytest.mark.parametrize("shape", ["opaque", "native", "coalesced"])
+@pytest.mark.parametrize("missing_arm", ARMS)
+def test_gap_inside_one_original_delta_excludes_only_that_whole_delta_for_all_arms(shape, missing_arm):
+    plan, events, measured, pieces = quarter_inputs(shape)
+    mask_forecasts(events, pieces, (15, 15, 15))
+    events[0]["payload"]["mtg_shade"]["arms"][missing_arm]["points"][0]["start"] = "2026-11-08T09:01:00+00:00"
+    before = deepcopy((plan, events, measured))
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support"
+    assert row["measured_seconds"] == 2700 and row["coverage"] == .75
+    assert row["actual_kwh"] == 1.125  # No invented14-minute remainder of delta1.
+    assert row["forecast_unpaired_seconds"] == 900 and row["forecast_unpaired_kwh"] == .125
+    assert row["forecast_missing_by_arm"][missing_arm] == 1
+    assert not row["primary_support_eligible"]
+    assert (plan, events, measured) == before
+
+
+@pytest.mark.parametrize("shape", ["opaque", "native", "coalesced"])
+def test_disconnected_forecast_islands_do_not_discard_other_common_whole_deltas(shape):
+    plan, events, measured, pieces = quarter_inputs(shape)
+    mask_forecasts(events, pieces, (15, 5, 15))
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support"
+    assert row["measured_seconds"] == 1800
+    assert row["actual_kwh"] == .5
+    assert row["common_max_gap_seconds"] == 900
+    assert "common_forecast_gap_exceeded" in row["measurement_reasons"]
+    assert not row["primary_support_eligible"]
+
+
+def test_largest_unforecasted_measurement_block_cannot_hide_smaller_common_block():
+    plan, events, measured = cap_inputs()
+    start = timestamp(plan["tasks"][0]["start"])
+    end = start + timedelta(hours=2)
+    plan["tasks"][0]["end"] = end.isoformat()
+    template = measured["intervals"][0]
+    measured["intervals"].append({**deepcopy(template), "start": (start + timedelta(minutes=90)).isoformat(),
+                                  "end": end.isoformat(), "observed_at": end.isoformat(), "energy_kwh": .5})
+    for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
+        arm["points"][0].update(start=(start + timedelta(minutes=90)).isoformat(), end=end.isoformat())
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support"
+    assert row["measured_seconds"] == 1800 and row["coverage"] == .25
+    assert row["actual_kwh"] == .5
+    assert row["forecast_unpaired_deltas"] == 1 and row["forecast_unpaired_seconds"] == 3600
+
+
+@pytest.mark.parametrize("edge", ["left", "right"])
+@pytest.mark.parametrize("seconds,eligible", [(180, True), (181, False)])
+def test_primary_edges_are_recomputed_from_actual_common_delta_support(edge, seconds, eligible):
+    plan, events, measured = cap_inputs()
+    start, end = (timestamp(plan["tasks"][0][key]) for key in ("start", "end"))
+    cut = start + timedelta(seconds=seconds) if edge == "left" else end - timedelta(seconds=seconds)
+    template = measured["intervals"][0]
+    measured["intervals"] = [{**deepcopy(template), "start": a.isoformat(), "end": b.isoformat(),
+                              "observed_at": b.isoformat(), "energy_kwh": (b - a).total_seconds() / 3600}
+                             for a, b in ((start, cut), (cut, end))]
+    for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
+        arm["points"][0].update(start=(cut if edge == "left" else start).isoformat(),
+                                end=(end if edge == "left" else cut).isoformat())
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support"
+    assert row["measured_seconds"] == 3600 - seconds
+    assert row["primary_support_eligible"] is eligible
+
+
+@pytest.mark.parametrize("gap,eligible", [(288, True), (289, False)])
+def test_primary_internal_gap_is_rechecked_after_whole_delta_forecast_intersection(gap, eligible):
+    plan, events, measured = cap_inputs()
+    start = timestamp(plan["tasks"][0]["start"])
+    end = start + timedelta(hours=2)
+    left, right = start + timedelta(seconds=3456), start + timedelta(seconds=3456 + gap)
+    plan["tasks"][0]["end"] = end.isoformat()
+    template = measured["intervals"][0]
+    measured["intervals"] = [{**deepcopy(template), "start": a.isoformat(), "end": b.isoformat(),
+                              "observed_at": b.isoformat(), "energy_kwh": (b - a).total_seconds() / 3600}
+                             for a, b in ((start, left), (left, right), (right, end))]
+    for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
+        arm["points"] = [{"start": a.isoformat(), "end": b.isoformat(), "inverter_id": "dc", "power_w": 1000}
+                         for a, b in ((start, left), (right, end))]
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support"
+    assert row["measured_seconds"] == 7200 - gap and row["coverage"] > .92
+    assert row["common_max_gap_seconds"] == gap
+    assert row["primary_support_eligible"] is eligible
+
+
+@pytest.mark.parametrize("excluded", ["identity", "cap", "conflict", "future"])
+def test_forecast_missingness_cannot_rescue_or_reclassify_ineligible_measurements(excluded):
+    plan, events, measured = inputs()
+    if excluded == "identity":
+        measured["intervals"][0]["source_binding"]["energy_entity_id"] = "sensor.other"
+    elif excluded == "cap":
+        measured["intervals"][0]["energy_kwh"] = 10
+    elif excluded == "conflict":
+        measured["intervals"].append({**deepcopy(measured["intervals"][0]), "energy_kwh": .6})
+    else:
+        measured["intervals"][0]["observed_at"] = "2026-11-08T12:00:01+00:00"
+    for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
+        arm["points"][0]["start"] = measured["intervals"][1]["start"]
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support"
+    assert row["measured_seconds"] == 1740 and row["actual_kwh"] == pytest.approx(29 / 60)
+    assert row["forecast_unpaired_deltas"] == 0
+    assert not row["primary_support_eligible"]
+
+
+@pytest.mark.parametrize("shape", ["opaque", "native", "coalesced"])
+@pytest.mark.parametrize("missing_microseconds", [0, 1])
+def test_irregular_native_partition_uses_exact_duration_before_decimal_output(shape, missing_microseconds):
+    plan, events, measured = cap_inputs(shape="opaque" if shape == "opaque" else "native")
+    start = timestamp(plan["tasks"][0]["start"])
+    delta = timedelta(seconds=1230, microseconds=100000)
+    end = start + 3 * delta
+    plan["tasks"][0]["end"] = end.isoformat()
+    template = measured["intervals"][0]
+    pieces = [{**deepcopy(template), "start": (start + i * delta).isoformat(),
+               "end": (start + (i + 1) * delta).isoformat(),
+               "observed_at": (start + (i + 1) * delta).isoformat(), "energy_kwh": .3}
+              for i in range(3)]
+    pieces[0]["start"] = (start + timedelta(microseconds=missing_microseconds)).isoformat()
+    measured["intervals"] = pieces
+    if shape == "coalesced":
+        measured["intervals"] = [{**pieces[0], "end": end.isoformat(), "observed_at": end.isoformat(),
+                                  "energy_kwh": sum(piece["energy_kwh"] for piece in pieces),
+                                  "measurement_parts": [[piece[key] for key in ("start", "end", "observed_at", "energy_kwh")]
+                                                        for piece in pieces]}]
+    for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
+        arm["points"][0]["end"] = end.isoformat()
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == ("complete" if not missing_microseconds else "partial_support")
+    assert row["missing_seconds"] == missing_microseconds / 1000000
+    assert row["measured_seconds"] == (end - start - timedelta(microseconds=missing_microseconds)).total_seconds()
+    assert row["coverage"] == (end - start - timedelta(microseconds=missing_microseconds)) / (end - start)
+    assert row["coverage"] == 1 if not missing_microseconds else row["coverage"] < 1
+    assert row["forecast_unpaired_seconds"] == 0
+
+
+@pytest.mark.parametrize("earlier_partitioned", [False, True])
+def test_equal_common_duration_ranking_is_independent_of_native_partition_roundoff(earlier_partitioned):
+    plan, events, measured = cap_inputs()
+    start = timestamp(plan["tasks"][0]["start"])
+    duration = timedelta(seconds=999, microseconds=900000)
+    second = start + duration + timedelta(minutes=10)
+    end = second + duration
+    plan["tasks"][0]["end"] = end.isoformat()
+    template = measured["intervals"][0]
+    pieces = []
+    for block, base in enumerate((start, second)):
+        count = 3 if (block == 0) == earlier_partitioned else 1
+        for i in range(count):
+            a, b = base + i * duration / count, base + (i + 1) * duration / count
+            pieces.append({**deepcopy(template), "start": a.isoformat(), "end": b.isoformat(),
+                           "observed_at": b.isoformat(), "energy_kwh": (.25 if block == 0 else .3) / count})
+    measured["intervals"] = pieces
+    for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
+        arm["points"][0]["end"] = end.isoformat()
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["actual_kwh"] == .25
+    assert row["measured_seconds"] == row["unselected_common_seconds"] == 999.9

@@ -36,6 +36,7 @@ import asyncio
 from bisect import bisect_left, bisect_right
 from datetime import UTC, datetime, timedelta
 import fcntl
+from fractions import Fraction
 import json
 import math
 import os
@@ -342,6 +343,8 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
     selected = {}
     selected_receipts = {}
     selected_quality = {}
+    selected_values = {}
+    selected_origins = {}
     qualified_raw_values = {}
     target_raw_values = {}
     invalid_revisions = {}
@@ -355,10 +358,12 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
         if verified["normalization"] != capture["normalization"]:
             raise CaptureError("Actual records differ from raw capture and quality evidence")
         received = utc(capture["retrieved_at"])
+        raw_values = {}
         if cutoff is None or received <= cutoff:
             for key, power in _predecessor_revisions(verified):
                 predecessors.setdefault(key, []).append((received, power))
-            for key, power in _raw_hour_revisions(verified, targets=True):
+            raw_values = dict(_raw_hour_revisions(verified, targets=True))
+            for key, power in raw_values.items():
                 if power is None:
                     invalid_revisions.setdefault(key, []).append(received)
                 else:
@@ -388,10 +393,12 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
             # Raw revisions are independent of which control/quality status is
             # preferred below. Never discard their evidence on a status switch.
             values = qualified_raw_values.setdefault(key, set())
-            values.add(row["power_w"])
+            raw_value = raw_values[key]
+            values.add(raw_value)
             if len(values) > 1:
                 raise CaptureError("Conflicting actual revisions require explicit archive selection")
             record_quality = quality_validated or utc(row["observed_at"])
+            origin = (received, record_quality, float(row["power_w"]).hex())
             previous = selected.get(key)
             if previous is not None and row["curtailed"] != previous["curtailed"]:
                 # Preserve the existing positive-label/negative-mask contract:
@@ -399,27 +406,33 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
                 if row["curtailed"]:
                     continue
                 selected[key] = dict(row)
+                selected_values[key] = raw_value
+                selected_origins[key] = origin
                 selected_receipts[key] = received
                 selected_quality[key] = record_quality
                 continue
             if previous is not None:
-                if row["power_w"] != previous["power_w"] or row["curtailed"] != previous["curtailed"]:
+                if raw_value != selected_values[key] or row["curtailed"] != previous["curtailed"]:
                     raise CaptureError("Conflicting actual revisions require explicit archive selection")
                 selected_receipts[key] = max(selected_receipts[key], received)
                 selected_quality[key] = max(selected_quality[key], record_quality)
-                selected[key] = {**previous, "observed_at": max(
+                preferred = row if origin > selected_origins[key] else previous
+                selected_origins[key] = max(selected_origins[key], origin)
+                selected[key] = {**preferred, "observed_at": max(
                     utc(previous["observed_at"]), utc(row["observed_at"])
                 ).isoformat()}
             else:
                 selected[key] = dict(row)
+                selected_values[key] = raw_value
+                selected_origins[key] = origin
                 selected_receipts[key] = received
                 selected_quality[key] = record_quality
     invalid_quality = _quality_invalidations(selected, negative_quality)
     for key, row in selected.items():
-        if any(power != row["power_w"] for power in target_raw_values.get(key, ())):
+        if any(power != selected_values[key] for power in target_raw_values.get(key, ())):
             raise CaptureError("Conflicting actual revisions require explicit archive selection")
         if (any(stamp >= selected_receipts[key] for stamp in invalid_revisions.get(key, ()))
-                or any(stamp >= selected_receipts[key] and (power is None or power != row["power_w"])
+                or any(stamp >= selected_receipts[key] and (power is None or power != selected_values[key])
                        for stamp, power in predecessors.get(key, ()))
                 or key in invalid_quality and invalid_quality[key] >= selected_quality[key]):
             raise CaptureError("A later invalid actual revision conflicts with an accepted interval")
@@ -483,7 +496,7 @@ def _raw_hour_revisions(verified, *, targets):
             break
         timestamp = start.timestamp() * 1000
         for mapping in raw["mappings"]:
-            values, complete, invalid = [], True, False
+            values, originals, complete, invalid = [], [], True, False
             for statistic in mapping["statistic_ids"]:
                 row = indexed[statistic].get(timestamp)
                 if row is None:
@@ -494,6 +507,7 @@ def _raw_hour_revisions(verified, *, targets):
                     invalid = True
                 else:
                     values.append(change * factor)
+                    originals.append(change)
                 if not energy_metadata(metadata.get(statistic)):
                     complete = False
             if invalid:
@@ -502,11 +516,22 @@ def _raw_hour_revisions(verified, *, targets):
                 power = sum(values) * 1000
                 if not math.isfinite(power):
                     power = None
+                else:
+                    power = _canonical_raw_power(originals, raw["request"]["units"]["energy"])
             else:
                 continue
             result.append(((mapping["inverter_id"], start.isoformat(), stop.isoformat()), power))
         start = stop
     return result
+
+
+def _canonical_raw_power(changes, unit):
+    """Compare exact archived decimal operands; never round stored float labels.
+
+    Rational decimal arithmetic avoids a precision limit for long or widely
+    separated sums. A different original decimal remains a real revision.
+    """
+    return sum(Fraction(str(value)) for value in changes) * Fraction(str(ENERGY_FACTORS[unit])) * 1000
 
 
 def _quality_invalidations(selected, negative_quality):

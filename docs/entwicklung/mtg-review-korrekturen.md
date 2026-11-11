@@ -416,3 +416,22 @@ dies ist eine Absicherung des öffentlichen Helpers, keine rückwirkende
 Behauptung eines produktiven Tagesarchivausfalls. Die älteren R5-Zeitachsencases
 sind mit dem neuen Rohreceiptvertrag abgeglichen; positive Freigabe und
 Vorgängerstunden-Recovery bleiben eigenständige Bedingungen.
+
+Der Zahlen-/Supportabschluss vergleicht Revisionswerte intern als exakte
+Rohaggregate der ursprünglichen Dezimaloperanden und ihrer Wh-/kWh-/MWh-Einheit.
+Damit erzeugt reine Umrechnungsrundung keinen Revisionskonflikt; tatsächlich
+verschiedene deklarierte Rohwerte bleiben verschieden. Archivierte
+Floatnormalisierung und ihre Verifikation bleiben unverändert. Gleichwertige
+qualifizierte Originalrepräsentationen werden über eine tatsächliche,
+deterministische Rohreceipt-/Qualitätsrevision-Priorität gewählt; die beiden
+Verfügbarkeitsmaxima bleiben davon getrennt.
+
+Der Monitor bestimmt den gemeinsamen vollständigen Forecastsupport nun je
+**ganzem nativen Messdelta** für alle drei Arme, bevor der tatsächlich nutzbare
+Messblock gewählt wird. Forecastlücken entfernen nur betroffene ganze Deltas;
+übrige gültige Inseln desselben ursprünglichen Messblocks bleiben deskriptiv
+vergleichbar. Energie, Dauer, Deckung, Ränder und größte Lücke werden auf dem
+gemeinsamen Rest neu berechnet. Ursprüngliche Quellen-/Konflikt-/Messblockgates
+bleiben erhalten; die ursprüngliche Aufgabe bleibt im Plannenner. Vollständige
+und fehlende Dauer sowie strukturelle Auswahl beruhen auf exakten Timedeltas,
+nicht auf der Summe gerundeter Floatsekunden.

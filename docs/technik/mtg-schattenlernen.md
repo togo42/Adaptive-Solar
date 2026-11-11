@@ -368,6 +368,26 @@ wird mit dem gemessenen Deltamittel verglichen; dieser Fehler zählt genau einma
 mit der vollständigen Messdauer. Prognosezellgrenzen erzeugen keine gemessenen
 Teilwerte. Gegenläufige Fehler verschiedener tatsächlicher Messdeltas bleiben
 in MAE/RMSE erhalten; fehlender Forecastsupport lässt das ganze Delta ungepaart.
+Die gemeinsame Schnittmenge wird **über alle drei Arme je Originaldelta**
+bestimmt. Eine Lücke in einem Arm entfernt nur dieses ganze Delta aus allen
+drei Scores; gültige andere Deltas bleiben erhalten. Unter den ursprünglich
+zulässigen Messblöcken entscheidet die tatsächlich gemeinsame Dauer, bei
+Gleichstand der frühere gemeinsame Support, niemals der Fehlerwert. Ein großer
+unprognostizierter Block verdeckt damit keinen kleineren vollständig gemeinsamen.
+Auswahl, Vollständigkeit und Fehlzeit werden mit exakten Zeitdifferenzen
+bestimmt; erst die ausgegebenen Sekunden werden in Dezimalwerte umgerechnet.
+Forecastlücken zerlegen keine Messenergie und erfinden keine neue Messkontinuität;
+verbleibende Inseln innerhalb desselben belegten Messblocks bleiben deskriptiv
+nutzbar. Deckung, Randverluste und maximale Innenlücke der Primärmarkierung
+werden auf diesem **verbleibenden** Support erneut geprüft.
+
+`forecast_unpaired_deltas`, `forecast_unpaired_seconds`, `forecast_unpaired_kwh`
+und `forecast_missing_by_arm` benennen die Forecastfehlmengen nach Messindex-
+Entdoppelung, nur unter den bereits quellen-, konflikt- und plausibilitätsgeprüften
+ganzen Deltas. Ein Delta mit Lücken in mehreren Armen zählt insgesamt einmal;
+die Armzähler überlappen. `unselected_common_seconds` benennt gegebenenfalls
+weitere gemeinsame Stücke außerhalb des nach bestehender Messblockpolitik
+ausgewählten Blocks. Originalaufgabe und Plannenner bleiben unverändert.
 
 Der native Producer serialisiert jeden MTG-Arm bereits ausschließlich für seine
 Zielstufe; echte `ForecastPoint`-Originale tragen dafür `inverter_id`. Der Monitor

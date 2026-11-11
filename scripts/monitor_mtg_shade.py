@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from datetime import timedelta
 import hashlib
 import json
 import math
@@ -14,6 +15,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.adaptive_solar.core.measurement import MeasurementIndex, blocks, expand_interval
+from custom_components.adaptive_solar.const import MAX_PARTIAL_MEASUREMENT_GAP_SECONDS
 from custom_components.adaptive_solar.core.archive import canonical_bytes
 from custom_components.adaptive_solar.core.models import SiteConfig, finite_number
 from custom_components.adaptive_solar.core.replay import timestamp
@@ -115,6 +117,40 @@ def _arm_points(arm, stage):
         if identity == stage:
             selected.append(point)
     return selected
+
+
+def _support_duration(parts):
+    return sum((b - a for a, b, _ in parts), timedelta())
+
+
+def _common_native_support(index, available, arm_points):
+    """Select measured blocks by their common whole-delta support, never errors."""
+    def contained(a, b, block):
+        return any(left <= a and b <= right for left, right in block.support)
+
+    native = [(a, b, part) for a, b, part in index.rows
+              if not index.conflicts.overlaps(a, b) and any(contained(a, b, block) for block in available)]
+    common, missing = [], []
+    missing_by_arm = Counter(dict.fromkeys(ARMS, 0))
+    for a, b, part in native:
+        actual = part["energy_kwh"] * 3600000 / (b - a).total_seconds()
+        absent = [name for name in ARMS if _prediction(arm_points[name], [(a, b, actual)]) is None]
+        if absent:
+            missing.append((a, b, part))
+            missing_by_arm.update(absent)
+        else:
+            common.append((a, b, part))
+    candidates = [[part for part in common if contained(part[0], part[1], block)] for block in available]
+    selected = min((parts for parts in candidates if parts),
+                   key=lambda parts: (-_support_duration(parts), parts[0][0]),
+                   default=[])
+    return selected, {
+        "forecast_unpaired_deltas": len(missing),
+        "forecast_unpaired_seconds": _support_duration(missing).total_seconds(),
+        "forecast_unpaired_kwh": sum(part["energy_kwh"] for _, _, part in missing),
+        "forecast_missing_by_arm": dict(missing_by_arm),
+        "unselected_common_seconds": (_support_duration(common) - _support_duration(selected)).total_seconds(),
+    }
 
 
 def _summary(rows):
@@ -249,36 +285,42 @@ def monitor(plan, events, measured):
             reasons.update(identity_reasons)
             if rejected_energy:
                 reasons.add("energy_above_bound_output_cap")
-            block = max(available, key=lambda value: (value.duration, -value.start.timestamp()), default=None)
-            if block is None:
+            native, forecast_missing = _common_native_support(index, available, arm_points)
+            row.update(forecast_missing)
+            if forecast_missing["forecast_unpaired_deltas"]:
+                reasons.add("missing_common_forecast_support")
+            if not native:
                 status = ("contradictory_measurement_identity" if identity_counts["contradictory"] else
                           "unknown_measurement_identity" if identity_counts["unknown"] else
-                          "implausible_measurements" if rejected_energy else "no_whole_valid_measurements")
+                          "implausible_measurements" if rejected_energy else
+                          "missing_common_forecast_support" if forecast_missing["forecast_unpaired_deltas"] else
+                          "no_whole_valid_measurements")
                 row.update(status=status, measurement_reasons=sorted(reasons))
             else:
                 # Use whole original pieces, never a mean clipped to task bounds.
-                native = [(a, b, part) for a, b, part in index.rows
-                          if any(sa <= a and b <= sb for sa, sb in block.support)
-                          and not index.conflicts.overlaps(a, b)]
                 support = [(a, b, part["energy_kwh"] * 3600000 / (b - a).total_seconds()) for a, b, part in native]
-                duration = sum((b - a).total_seconds() for a, b, _ in support)
-                coverage = duration / (end - start).total_seconds()
+                duration_delta = _support_duration(support)
+                duration = duration_delta.total_seconds()
+                coverage = duration_delta / (end - start)
                 actual = sum(part["energy_kwh"] for _, _, part in native)
-                scores = {name: _prediction(arm_points[name], support) if support else None for name in ARMS}
-                if not support or any(value is None for value in scores.values()):
-                    row["status"] = "missing_common_forecast_support"
-                else:
-                    complete = duration == (end - start).total_seconds()
-                    row.update(status="complete" if complete else "partial_support", coverage=coverage,
-                        measured_seconds=duration, missing_seconds=(end - start).total_seconds() - duration,
-                        actual_kwh=actual, measurement_reasons=sorted(reasons),
-                        primary_support_eligible=(end - start).total_seconds() >= 1800
-                                                and coverage >= .92 and (block.start - start).total_seconds() <= 180
-                                                and (end - block.end).total_seconds() <= 180,
-                        arms={name: {**value, "energy_bias_kwh": value["forecast_kwh"] - actual}
-                              for name, value in scores.items()},
-                        frozen_windows={name: mtg["arms"][name]["windows"] for name in ARMS},
-                        decisions={name: mtg["arms"][name]["decision"] for name in ARMS})
+                scores = {name: _prediction(arm_points[name], support) for name in ARMS}
+                if any(value is None for value in scores.values()):
+                    raise ValueError("common whole-delta forecast support changed")
+                gap = max(((right[0] - left[1]).total_seconds() for left, right in zip(native, native[1:])), default=0)
+                if gap > MAX_PARTIAL_MEASUREMENT_GAP_SECONDS:
+                    reasons.add("common_forecast_gap_exceeded")
+                complete = duration_delta == end - start
+                row.update(status="complete" if complete else "partial_support", coverage=coverage,
+                    measured_seconds=duration, missing_seconds=(end - start - duration_delta).total_seconds(),
+                    actual_kwh=actual, measurement_reasons=sorted(reasons), common_max_gap_seconds=gap,
+                    primary_support_eligible=(end - start).total_seconds() >= 1800
+                                            and coverage >= .92 and (native[0][0] - start).total_seconds() <= 180
+                                            and (end - native[-1][1]).total_seconds() <= 180
+                                            and gap <= MAX_PARTIAL_MEASUREMENT_GAP_SECONDS,
+                    arms={name: {**value, "energy_bias_kwh": value["forecast_kwh"] - actual}
+                          for name, value in scores.items()},
+                    frozen_windows={name: mtg["arms"][name]["windows"] for name in ARMS},
+                    decisions={name: mtg["arms"][name]["decision"] for name in ARMS})
         failures[row["status"]] += 1
     paired = [row for row in rows if row["arms"]]
     groups = {"complete": [row for row in paired if row["status"] == "complete"],

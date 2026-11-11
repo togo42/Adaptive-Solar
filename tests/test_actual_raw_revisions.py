@@ -1,6 +1,8 @@
 """Queried Recorder revisions conflict independently of positive quality."""
 from copy import deepcopy
 from datetime import timedelta
+from itertools import permutations
+import json
 
 import pytest
 
@@ -116,7 +118,7 @@ def aggregate(parts, *, incomplete=False, verified_metadata=True):
     candidate = revision(received=LATER, quality="missing")
     raw = candidate["raw"]
     original = raw["statistics"].pop("sensor.energy")
-    ids = [f"sensor.member{index}" for index in range(len(parts))]
+    ids = [f"sensor.member{index:04}" for index in range(len(parts))]
     raw["statistics"] = {key: deepcopy(original) for key in ids}
     raw["metadata"] = [{**raw["metadata"][0], "statistic_id": key} for key in ids]
     raw["mappings"][0].update(statistic_ids=ids, hourly_aggregation="independent_outputs",
@@ -215,3 +217,183 @@ def test_raw_aggregate_overflow_invalidates_at_receipt_without_quality_and_allow
         with pytest.raises(actuals.CaptureError, match="later invalid actual revision"):
             actuals.actual_records_from_captures(sequence, as_of=LATER)
         assert actuals.actual_records_from_captures(sequence, as_of=QUALITY) == recovered["normalization"]["records"]
+
+
+def unit_revision(parts, unit, *, received=FIRST, quality="positive", curtailed=False):
+    """Keep original decimal operands and explicit Recorder response unit."""
+    candidate = revision(received=received, quality=quality)
+    raw = candidate["raw"]
+    template = raw["statistics"].pop("sensor.energy")
+    ids = [f"sensor.member{index:04}" for index in range(len(parts))]
+    raw["statistics"] = {key: deepcopy(template) for key in ids}
+    raw["metadata"] = [{**raw["metadata"][0], "statistic_id": key,
+                        "statistics_unit_of_measurement": unit} for key in ids]
+    raw["mappings"][0]["statistic_ids"] = ids
+    if len(parts) > 1:
+        raw["mappings"][0].update(hourly_aggregation="independent_outputs",
+            measurement_boundary="ac_inverter_output", measurement_boundary_evidence="independent synthetic outputs")
+    raw["request"]["statistic_ids"] = ids
+    raw["request"]["units"]["energy"] = unit
+    for key, value in zip(ids, parts):
+        for row in raw["statistics"][key]:
+            row["change"] = value
+    evidence = candidate["quality"]
+    if evidence is not None:
+        evidence["intervals"][0]["curtailed"] = curtailed
+        if quality == "positive":
+            evidence["provenance"]["validated_at"] = received.isoformat()
+    return actuals.normalize_capture(candidate, evidence, normalized_at=candidate["normalized_at"])
+
+
+@pytest.mark.parametrize("parts,unit", [([700], "Wh"), ([0.0007], "MWh"), ([0.2, 0.5], "kWh"),
+                                        ([200, 500], "Wh"), ([0.0002, 0.0005], "MWh"),
+                                        ([0.0007] * 1000, "kWh")])
+@pytest.mark.parametrize("quality", ["positive", "missing"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_decimal_equivalent_raw_units_and_sums_are_not_revisions(parts, unit, quality, reverse):
+    old = unit_revision([0.7], "kWh")
+    same = unit_revision(parts, unit, received=LATER, quality=quality)
+    originals = [same, old] if reverse else [old, same]
+    frozen = json.dumps(originals, sort_keys=True)
+    rows = actuals.actual_records_from_captures(originals)
+    assert len(rows) == 1 and rows[0]["power_w"] == pytest.approx(700)
+    assert rows[0]["observed_at"] == (LATER if quality == "positive" else FIRST).isoformat()
+    assert json.dumps(originals, sort_keys=True) == frozen  # No archive/normalization rewrite.
+
+
+@pytest.mark.parametrize("unit,value", [("Wh", 700), ("MWh", 0.0007)])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_neutral_marker_revisions_use_same_exact_decimal_comparison(unit, value, reverse):
+    old = unit_revision([0.7], "kWh", curtailed=True)
+    same = unit_revision([value], unit, received=LATER, curtailed=True)
+    originals = [same, old] if reverse else [old, same]
+    rows = actuals.actual_records_from_captures(originals)
+    assert len(rows) == 1 and rows[0]["curtailed"] is True and rows[0]["power_w"] is None
+    assert rows[0]["observed_at"] == LATER.isoformat()
+
+
+@pytest.mark.parametrize("order", list(permutations(range(3))))
+def test_equivalent_units_keep_neutral_to_positive_quality_requalification(order):
+    originals = [unit_revision([0.7], "kWh", curtailed=True),
+                 unit_revision([700], "Wh", received=LATER, curtailed=True),
+                 unit_revision([0.0007], "MWh", received=QUALITY)]
+    rows = actuals.actual_records_from_captures(originals[index] for index in order)
+    assert len(rows) == 1 and rows[0]["curtailed"] is False
+    assert rows[0]["power_w"] == pytest.approx(700) and rows[0]["observed_at"] == QUALITY.isoformat()
+
+
+@pytest.mark.parametrize("unit,value", [("Wh", 700), ("MWh", 0.0007)])
+def test_equivalent_predecessor_units_neither_conflict_nor_requalify_target(unit, value):
+    old = unit_revision([0.7], "kWh")
+    raw = capture(start=STOP, end=STOP + timedelta(hours=1), value=value, unit=unit, received=LATER)
+    raw["raw"]["request"]["units"]["energy"] = unit
+    predecessor = actuals.normalize_capture(raw, quality=None, normalized_at=LATER)
+    for originals in ([old, predecessor], [predecessor, old]):
+        assert actuals.actual_records_from_captures(originals) == old["normalization"]["records"]
+
+
+@pytest.mark.parametrize("unit,value", [("kWh", 0.7000000000000001), ("Wh", 700.0000000000001),
+                                        ("MWh", 0.0007000000000000001)])
+@pytest.mark.parametrize("quality", ["positive", "missing"])
+def test_different_original_decimal_is_a_real_revision_even_one_float_step(unit, value, quality):
+    old = unit_revision([0.7], "kWh")
+    changed = unit_revision([value], unit, received=LATER, quality=quality)
+    for originals in ([old, changed], [changed, old]):
+        assert actuals.actual_records_from_captures(originals, as_of=LATER - timedelta(microseconds=1)) == old["normalization"]["records"]
+        with pytest.raises(actuals.CaptureError, match="explicit archive selection"):
+            actuals.actual_records_from_captures(originals, as_of=LATER)
+
+
+@pytest.mark.parametrize("parts", list(permutations([0.1, 0.2, 0.4])))
+def test_member_order_cannot_change_exact_decimal_total(parts):
+    originals = [unit_revision([0.7], "kWh"), unit_revision(parts, "kWh", received=LATER)]
+    assert len(actuals.actual_records_from_captures(originals)) == 1
+
+
+@pytest.mark.parametrize("order", list(permutations(range(3))))
+def test_close_but_distinct_original_decimals_cannot_form_a_tolerance_chain(order):
+    originals = [unit_revision([value], "kWh", received=FIRST + index * timedelta(hours=1))
+                 for index, value in enumerate([0.7, 0.7000000000000001, 0.7000000000000002])]
+    with pytest.raises(actuals.CaptureError, match="explicit archive selection"):
+        actuals.actual_records_from_captures(originals[index] for index in order)
+
+
+def test_widely_separated_finite_members_are_not_rounded_by_comparison_context():
+    old = unit_revision([1e100], "kWh")
+    changed = unit_revision([1e100, 1e-100], "kWh", received=LATER)
+    assert old["normalization"]["records"][0]["power_w"] == changed["normalization"]["records"][0]["power_w"]
+    with pytest.raises(actuals.CaptureError, match="explicit archive selection"):
+        actuals.actual_records_from_captures([old, changed])
+
+
+@pytest.mark.parametrize("unit,value", [("kWh", 0.7000000000000001), ("Wh", 700.0000000000001),
+                                        ("MWh", 0.0007000000000000001)])
+def test_distinct_predecessor_decimal_remains_invalidating_until_new_qualified_target(unit, value):
+    old = unit_revision([0.7], "kWh")
+    raw = capture(start=STOP, end=STOP + timedelta(hours=1), value=value, unit=unit, received=LATER)
+    raw["raw"]["request"]["units"]["energy"] = unit
+    predecessor = actuals.normalize_capture(raw, quality=None, normalized_at=LATER)
+    recovered = unit_revision([0.7], "kWh", received=QUALITY)
+    for originals in ([old, predecessor, recovered], [recovered, predecessor, old]):
+        with pytest.raises(actuals.CaptureError, match="later invalid actual revision"):
+            actuals.actual_records_from_captures(originals, as_of=LATER)
+        assert actuals.actual_records_from_captures(originals, as_of=QUALITY) == recovered["normalization"]["records"]
+
+
+def test_distinct_decimal_neutral_markers_are_not_collapsed_to_equal_null_power():
+    old = unit_revision([0.7], "kWh", curtailed=True)
+    changed = unit_revision([700.0000000000001], "Wh", received=LATER, curtailed=True)
+    with pytest.raises(actuals.CaptureError, match="explicit archive selection"):
+        actuals.actual_records_from_captures([old, changed])
+
+
+@pytest.mark.parametrize("same_times", [False, True])
+def test_equivalent_unit_records_have_identical_derived_bytes_for_every_permutation(same_times):
+    originals = [unit_revision([0.7], "kWh"),
+                 unit_revision([700], "Wh", received=FIRST if same_times else LATER),
+                 unit_revision([0.0007], "MWh", received=FIRST if same_times else QUALITY)]
+    frozen = json.dumps(originals, sort_keys=True)
+    outputs = [json.dumps(actuals.actual_records_from_captures(sequence), sort_keys=True)
+               for sequence in permutations(originals)]
+    assert len(set(outputs)) == 1
+    rows = json.loads(outputs[0])
+    expected_origin = max(originals, key=lambda item: (actuals.utc(item["retrieved_at"]),
+        actuals.utc(item["quality"]["provenance"]["validated_at"]),
+        float(item["normalization"]["records"][0]["power_w"]).hex()))
+    assert rows[0]["power_w"] == expected_origin["normalization"]["records"][0]["power_w"]
+    assert rows[0]["observed_at"] == (FIRST if same_times else QUALITY).isoformat()
+    assert json.dumps(originals, sort_keys=True) == frozen
+
+
+def test_equivalent_unit_status_requalification_has_identical_derived_bytes_for_every_permutation():
+    originals = [unit_revision([0.7], "kWh", curtailed=True),
+                 unit_revision([700], "Wh", received=LATER, curtailed=True),
+                 unit_revision([0.0007], "MWh", received=QUALITY)]
+    outputs = [json.dumps(actuals.actual_records_from_captures(sequence), sort_keys=True)
+               for sequence in permutations(originals)]
+    assert len(set(outputs)) == 1
+    assert json.loads(outputs[0]) == originals[2]["normalization"]["records"]
+
+
+def test_signed_zero_units_remain_equivalent_and_output_selection_is_stable():
+    originals = [unit_revision([-0.0], "kWh"), unit_revision([0], "Wh", received=LATER)]
+    assert actuals.actual_records_from_captures(originals) == actuals.actual_records_from_captures(reversed(originals))
+    assert actuals.actual_records_from_captures(originals)[0]["power_w"] == 0
+
+
+def test_original_record_tiebreak_does_not_pair_independent_receipt_and_quality_maxima():
+    old_raw_late_quality = unit_revision([0.7], "kWh", quality="late")
+    newer_raw_early_quality = unit_revision([700], "Wh", received=LATER)
+    middle_quality = LATER + timedelta(minutes=30)
+    actual_preferred = unit_revision([0.0007], "MWh", received=LATER)
+    actual_preferred["quality"]["provenance"]["validated_at"] = middle_quality.isoformat()
+    actual_preferred = actuals.normalize_capture(actual_preferred, actual_preferred["quality"], normalized_at=middle_quality)
+    originals = [old_raw_late_quality, newer_raw_early_quality, actual_preferred]
+    frozen = json.dumps(originals, sort_keys=True)
+    outputs = [json.dumps(actuals.actual_records_from_captures(sequence), sort_keys=True)
+               for sequence in permutations(originals)]
+    assert len(set(outputs)) == 1
+    row, = json.loads(outputs[0])
+    assert row["power_w"] == actual_preferred["normalization"]["records"][0]["power_w"]
+    assert row["observed_at"] == QUALITY.isoformat()
+    assert json.dumps(originals, sort_keys=True) == frozen

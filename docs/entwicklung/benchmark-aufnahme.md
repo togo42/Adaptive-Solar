@@ -249,6 +249,20 @@ bevor der neue Wert selbst als Label verfügbar ist. Auch eine ältere
 unqualifizierte Gegenrevision darf nicht hinter einer neueren positiven
 Freigabe verschwinden. Verglichen werden vollständige Stufensummen in
 kanonischen Einheiten, nicht einzelne Teilzähler gegen eine Gesamtsumme.
+Nur für diesen Vergleich werden die ursprünglichen dezimalen Recorderwerte
+mittels exakter rationaler Arithmetik summiert und mit den dezimalen
+Wh-/kWh-/MWh-Faktoren umgerechnet. `0,7 kWh`, `700 Wh`, `0,0007 MWh` und
+`0,2 + 0,5 kWh` sind damit dieselbe Rohenergie, auch bei vielen Summengliedern.
+Ein ursprünglich gelieferter Wert `0,7000000000000001 kWh` bleibt dagegen
+eine echte Gegenrevision; es gibt keine pauschale Rundung oder Floattoleranz.
+Gespeicherte Floatnormalisierungen, ausgehende Labels und ihre exakte erneute
+Integritätsprüfung werden dafür nicht umgeschrieben. Die bestehenden
+Float-Endlichkeits-/Overflowprüfungen bleiben vor dem exakten Vergleich wirksam.
+Bei exakt gleicher Rohenergie und gleichem Kontrollstatus übernimmt der
+abgeleitete Record deterministisch die ursprüngliche Floatdarstellung des
+neuesten Rohreceipts, danach der zugehörigen Qualitätsrevision; bei identischen
+Zeitpunkten entscheidet die originale `float.hex()`-Darstellung. Die separat
+bestimmte tatsächliche Verfügbarkeit und sämtliche Kontrollgates bleiben erhalten.
 Fehlende, unvollständige oder metadatenunbestätigte Summen werden nicht als
 endliche Gegenmessung erfunden; die bestehenden Rohfehler-/Qualitätssperren
 bleiben separat wirksam. Auch ein Überlauf der Rohsumme, Einheitenumrechnung
