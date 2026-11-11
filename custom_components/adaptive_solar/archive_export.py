@@ -81,7 +81,7 @@ def payload_events(kind, payload, received, event_id=None):
 
 
 def replay_events(payload, state, received):
-    """Split exact fitted inputs; repeat references so TTL cannot orphan reuse."""
+    """Split exact fitted inputs; repeat chunks at each forecast's receipt time."""
     text = encoded(state)
     raw = text.encode()
     if len(raw) > 128 * 1024 * 1024:
@@ -125,7 +125,6 @@ class ArchiveExport:
         self._status = {"enabled": enabled, "state": "pending_setup" if enabled else "disabled",
                         "dropped_events": 0, "last_error": None}
         self._stats = {}
-        self._state_cache = {}
         self._reported_drops = 0
 
     @property
@@ -197,53 +196,10 @@ class ArchiveExport:
                             events[-1][2] if events else datetime.now().astimezone(), None))
         if not batch:
             return stats
-        # Reserve the entire expanded batch, including weather chunks and a gap
-        # marker, before deciding whether old cached references can survive it.
-        budget = sum(len(encoded(data).encode()) + 512 for _, data, *_ in batch)
-        headroom = (stats["event_bytes"] + budget < stats["max_bytes"]
-                    and stats["events"] + len(batch) < stats["max_events"])
-        newest_received = max(event[2] for event in batch)
-        groups, new_chunks, pending_cache = {}, {}, {}
-        # A compressed full payload already binds its original state IDs. Keep
-        # those chunks; rewriting only the small manifest would orphan them.
-        immutable_groups = {data["replay_state"]["group_id"]
-                            for kind, data, *_ in batch if kind == "forecast_issued" and "payload_ref" in data}
-        prepared = []
-        for kind, data, received, event_id in batch:
-            if kind == "forecast_state_chunk":
-                group = data["group_id"]
-                if group not in groups:
-                    cached = self._state_cache.get(data["state_sha256"])
-                    reuse = None
-                    if (group not in immutable_groups and cached and headroom
-                            and 0 <= (newest_received - cached["received"]).total_seconds() < 70 * 3600):
-                        page = self.journal.page(cursor=cached["before_cursor"], limit=1)
-                        if page["events"] and page["events"][0]["event_id"] == cached["reference"]["event_ids"][0]:
-                            reuse = cached["reference"]
-                    groups[group] = reuse
-                if groups[group] is not None:
-                    continue
-                new_chunks.setdefault(group, []).append(event_id)
-            if kind == "forecast_issued":
-                ref = data["replay_state"]
-                group = ref["group_id"]
-                if groups.get(group) is not None:
-                    data["replay_state"] = groups[group]
-                elif group in new_chunks:
-                    pending_cache[ref["sha256"]] = {
-                        "reference": ref, "received": received, "first_id": new_chunks[group][0],
-                    }
-            prepared.append((kind, data, received, event_id))
-        committed = self.journal.append_many(prepared)
-        # Neither a failed append nor its provisional sequence estimates may
-        # enter the reuse cache. Publish references only after the whole commit.
-        by_id = {event["event_id"]: event for event in committed}
-        for digest, cached in pending_cache.items():
-            first = by_id[cached.pop("first_id")]
-            cached["before_cursor"] = f'{first["generation"]}:{first["sequence"] - 1}'
-            self._state_cache[digest] = cached
-            if len(self._state_cache) > 32:
-                del self._state_cache[next(iter(self._state_cache))]
+        # Every forecast keeps its own state chunks at its own receipt time.
+        # Reusing an older chunk set would let its TTL expire while the newer
+        # forecast remained in the journal. Append the complete batch atomically.
+        self.journal.append_many(batch)
         self._reported_drops = drops
         return self.journal.stats()
 

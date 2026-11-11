@@ -192,6 +192,7 @@ def test_endpoint_north_wrap_obeys_latest_north_shade_baseline_compatibility():
     sample = join_training(azimuth_cells(), rows)[0]
     newer = replace(sample, issued_at=sample.issued_at + timedelta(seconds=1),
                     features={**sample.features, "beam_shade_factor": 1.0,
+                              "lead_hours": sample.features["lead_hours"] - 1 / 3600,
                               "sun_azimuth_deg": 0.0, "sun_azimuth_sin": 0.0, "sun_azimuth_cos": 1.0})
     details = {}
     ResidualLearner(output_caps={"i": 5000}).fit([sample, newer], sample.end + timedelta(days=1), diagnostics=details)

@@ -219,7 +219,7 @@ def test_existing_counted_shade_rejection_has_a_distinct_reason_but_other_filter
     base = synthetic_days(count=1)[0]
     old = replace(base, features={**base.features, "beam_shade_factor": 1.0})
     newer = replace(base, issued_at=base.issued_at + timedelta(hours=1),
-                    features={**base.features, "beam_shade_factor": 0.5})
+                    features={**base.features, "beam_shade_factor": 0.5, "lead_hours": base.features["lead_hours"] - 1})
     details = {}
     learner = ResidualLearner().fit([old, newer], EPOCH + timedelta(days=50), diagnostics=details)
     assert learner.status["wr"]["rejected_rows"] == details["wr"]["total"] == 1

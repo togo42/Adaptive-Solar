@@ -92,6 +92,8 @@ def test_predecessor_aggregate_requires_all_members_for_positive_value_compariso
     template = raw["statistics"].pop("sensor.energy")
     raw["statistics"] = {"sensor.a": deepcopy(template), "sensor.b": deepcopy(template)}
     raw["mappings"][0]["statistic_ids"] = ["sensor.a", "sensor.b"]
+    raw["mappings"][0].update(hourly_aggregation="independent_outputs", measurement_boundary="ac_inverter_output",
+                              measurement_boundary_evidence="verified independent synthetic outputs")
     raw["request"]["statistic_ids"] = ["sensor.a", "sensor.b"]
     raw["metadata"] = [{**raw["metadata"][0], "statistic_id": statistic} for statistic in ("sensor.a", "sensor.b")]
     if mode in {"incomplete", "partial_invalid"}:
@@ -113,6 +115,8 @@ def test_correct_aggregate_predecessor_does_not_compare_individual_counter_as_to
     raw = revised["raw"]
     raw["statistics"]["sensor.second"] = deepcopy(raw["statistics"]["sensor.energy"])
     raw["mappings"][0]["statistic_ids"].append("sensor.second")
+    raw["mappings"][0].update(hourly_aggregation="independent_outputs", measurement_boundary="ac_inverter_output",
+                              measurement_boundary_evidence="verified independent synthetic outputs")
     raw["request"]["statistic_ids"].append("sensor.second")
     raw["metadata"].append({**raw["metadata"][0], "statistic_id": "sensor.second"})
     revised = actuals.normalize_capture(revised, quality=None, normalized_at=revised["normalized_at"])

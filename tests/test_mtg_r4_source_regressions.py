@@ -190,11 +190,11 @@ def originals(rows, *, endpoints=False):
             for a, b in ((row.start, row.end), (row.end, row.end + timedelta(hours=1))):
                 archive.append({"inverter_id": row.inverter_id, "issued_at": row.issued_at.isoformat(),
                                 "start": a.isoformat(), "end": b.isoformat(),
-                                "baseline_w": row.baseline_w, "features": dict(row.features)})
+                                "baseline_w": row.baseline_w, "features": {**row.features, "output_cap_w": 5000}})
         else:
             archive.append({"inverter_id": row.inverter_id, "issued_at": row.issued_at.isoformat(),
                             "start": start.isoformat(), "end": end.isoformat(),
-                            "baseline_w": row.baseline_w, "features": dict(row.features)})
+                            "baseline_w": row.baseline_w, "features": {**row.features, "output_cap_w": 5000}})
         intervals.append({"inverter_id": row.inverter_id, "start": start.isoformat(), "end": end.isoformat(),
                           "observed_at": max(row.observed_at, end).isoformat(),
                           "energy_kwh": row.actual_w * (end - start).total_seconds() / 3600000,

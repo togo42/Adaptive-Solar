@@ -322,7 +322,8 @@ def test_active_cached_learner_rebuilds_from_compressed_original_fit_samples(tmp
     config = site()
     shift = timedelta(days=372)
     samples = [replace(row, issued_at=row.issued_at + shift, start=row.start + shift,
-                       end=row.end + shift, observed_at=row.observed_at + shift, inverter_id="i")
+                       end=row.end + shift, observed_at=row.observed_at + shift, inverter_id="i",
+                       features={**row.features, "output_cap_w": 5000})
                for row in synthetic_days()]
     samples = [replace(row, measurement_support=((row.start, row.end),)) for row in samples]
     fit_cutoff = max(row.observed_at for row in samples) + timedelta(minutes=1)

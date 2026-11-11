@@ -212,7 +212,7 @@ async def test_native_admin_export_service_schema_auth_and_ownership(hass, hass_
     await export.close()
 
 
-async def test_state_dedup_reuses_only_retained_chunks_and_refreshes_after_ttl(hass):
+async def test_repeated_state_keeps_forecast_local_chunks_through_ttl(hass):
     export = ArchiveExport(hass, "dedup", enabled=True)
     state = {"fit_samples": [], "shading": {}}
     export.submit(replay_events({"result": {}}, state, NOW))
@@ -220,9 +220,9 @@ async def test_state_dedup_reuses_only_retained_chunks_and_refreshes_after_ttl(h
     first = (await export.page())["page"]
     export.submit(replay_events({"result": {}}, state, NOW + timedelta(minutes=5)))
     second = (await export.page())["page"]
-    assert len([event for event in second["events"] if event["kind"] == "forecast_state_chunk"]) == 1
+    assert len([event for event in second["events"] if event["kind"] == "forecast_state_chunk"]) == 2
     forecasts = [event for event in second["events"] if event["kind"] == "forecast_issued"]
-    assert forecasts[0]["payload"]["replay_state"] == forecasts[1]["payload"]["replay_state"]
+    assert forecasts[0]["payload"]["replay_state"] != forecasts[1]["payload"]["replay_state"]
     export.submit(replay_events({"result": {}}, state, NOW + timedelta(hours=73)))
     third = (await export.page())["page"]
     latest = next(event for event in reversed(third["events"]) if event["kind"] == "forecast_issued")
@@ -336,7 +336,7 @@ async def test_large_original_weather_response_keeps_receipt_id_and_raw_payload(
     await export.close()
 
 
-async def test_failed_late_batch_record_preserves_journal_and_state_cache(hass):
+async def test_failed_late_batch_record_preserves_journal(hass):
     export = ArchiveExport(hass, "atomic-batch", enabled=True)
     export.journal = await hass.async_add_executor_job(lambda: ArchiveJournal(export.root, max_event_bytes=2048))
     events = replay_events({"result": {}}, {"fit_samples": [], "shading": {}}, NOW)
@@ -349,7 +349,6 @@ async def test_failed_late_batch_record_preserves_journal_and_state_cache(hass):
     assert response["page"]["events"] == []
     assert response["page"]["next_cursor"].endswith(":0")
     assert response["status"]["state"] == "error"
-    assert export._state_cache == {}
     assert export._reported_drops == 0
     await export.close()
 
@@ -444,3 +443,23 @@ async def test_provenance_read_failure_does_not_block_forecast(hass):
         assert result.points
         assert instance._export_software is None
         await instance.async_close()
+
+
+async def test_repeated_state_outlives_original_ttl_with_its_own_chunks(hass, tmp_path):
+    hass.config.config_dir = str(tmp_path)
+    export = ArchiveExport(hass, "r7-ttl", enabled=True)
+    state = {"fit_samples": [], "shading": {}}
+    export.submit(replay_events({"result": {}}, state, NOW))
+    export.activate()
+    await export.page()
+    export.submit(replay_events({"result": {}}, state, NOW + timedelta(hours=69)))
+    await export.page()
+    export.record("source_report", {}, NOW + timedelta(hours=73))
+    events = (await export.page())["page"]["events"]
+    forecasts = [event for event in events if event["kind"] == "forecast_issued"]
+    assert len(forecasts) == 1
+    from custom_components.adaptive_solar.core.replay import reconstruct_state
+
+    assert reconstruct_state(forecasts[0], events) == state
+    assert all(event["received_at"] != NOW.isoformat() for event in events)
+    await export.close()

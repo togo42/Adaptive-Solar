@@ -25,7 +25,7 @@ import numpy as np
 from sklearn.ensemble import GradientBoostingRegressor
 
 from ..const import MAX_PARTIAL_MEASUREMENT_GAP_SECONDS
-from .models import TrainingSample
+from .models import TrainingSample, midpoint_lead_hours
 from .rejection import RejectionDetails
 from .shading import SHADE_BASELINE_TOLERANCE, feature_shade_bin, shade_factors_compatible
 
@@ -77,7 +77,9 @@ def _aligned_duration(row: TrainingSample) -> bool:
     coverage = row.features.get("measurement_coverage_fraction", 1.0)
     edge = row.features.get("measurement_edge_fraction", 0.0)
     edge_seconds = row.features.get("measurement_edge_seconds", edge * target)
+    missing_edges = target - elapsed
     return (duration >= MIN_TRAINING_SECONDS and target >= 1800
+            and edge_seconds - 1e-6 <= missing_edges <= 2 * edge_seconds + 1e-6
             and MIN_MEASUREMENT_COVERAGE <= coverage <= 1.0
             and 0 <= edge_seconds <= MAX_MEASUREMENT_EDGE_SECONDS
             and math.isclose(edge_seconds, edge * target, rel_tol=1e-9, abs_tol=1e-9)
@@ -183,6 +185,22 @@ def _input_rejection(row: TrainingSample, as_of: datetime, vector, shade_factor,
             return "nonpositive_sun_elevation"
         if not row.features["lead_hours"] >= 0:
             return "negative_lead_time"
+        # The original forecast cell may have asymmetric unmeasured edges.
+        # Its lead locates that cell's midpoint, not the measured support's.
+        elapsed = (row.end - row.start).total_seconds()
+        target = row.features.get("target_duration_seconds", elapsed)
+        shift = (midpoint_lead_hours(row.issued_at, row.start, row.end)
+                 - row.features["lead_hours"]) * 3600
+        left, right = (target - elapsed) / 2 + shift, (target - elapsed) / 2 - shift
+        edge = row.features.get("measurement_edge_seconds",
+                                row.features.get("measurement_edge_fraction", 0.0) * target)
+        if (min(left, right) < -1e-6
+                or not math.isclose(max(left, right), edge, rel_tol=1e-9, abs_tol=1e-6)):
+            return "lead_time_mismatch"
+        if (row.start - row.issued_at).total_seconds() < left - 1e-6:
+            return "issued_after_target_start"
+        if (as_of - row.end).total_seconds() < right - 1e-6:
+            return "target_not_yet_completed"
         if not math.isclose(row.features["baseline_w"], row.baseline_w, rel_tol=1e-8, abs_tol=1e-6):
             return "baseline_feature_mismatch"
     except (TypeError, ValueError, OverflowError):
@@ -229,7 +247,10 @@ def _valid_output_cap(features: Mapping[str, float], configured_cap: float | Non
         if configured_cap is not None and not math.isclose(feat_cap, configured_cap, rel_tol=1e-6, abs_tol=1e-6):
             return None
         return feat_cap
-    return float(configured_cap) if configured_cap is not None else math.inf
+    if (isinstance(configured_cap, bool) or not isinstance(configured_cap, (int, float))
+            or not math.isfinite(configured_cap) or configured_cap <= 0):
+        return None
+    return float(configured_cap)
 
 
 def _interval_weights(rows: list[TrainingSample]) -> np.ndarray:
@@ -732,7 +753,7 @@ class ResidualLearner:
         fallback_w = min(baseline_w, cap_w)
         vector = _vector(features)
         shade_factor = _valid_shade_factor(features)
-        feat_cap = _valid_output_cap(features)
+        feat_cap = _valid_output_cap(features, cap_w)
         if baseline_w == 0:
             return Prediction(0.0, status="physics_night")
         if (vector is None or shade_factor is None or feat_cap is None

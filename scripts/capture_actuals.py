@@ -9,8 +9,9 @@ Verified against HA 2026.10.3 recorder/websocket_api.py and statistics.py:
 
 Private mapping below ignored data/:
 {"mappings": [{"inverter_id": "roof", "statistic_ids": ["sensor.PRIVATE"]}]}
-Several statistic_ids may describe a physical site total, only with identical
-complete intervals. Each statistic may be assigned to only one scope.
+Several statistic_ids require explicit aggregation, physical measurement
+boundary and private boundary evidence, plus identical complete intervals.
+Each statistic may be assigned to only one scope.
 
 Optional private quality file:
 {"schema_version": 1, "validated": true,
@@ -57,6 +58,9 @@ ENERGY_FACTORS = {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0}
 # HA EnergyConverter units describe metadata dimensions, not response scaling.
 ENERGY_UNITS = frozenset({"J", "kJ", "MJ", "GJ", "mWh", "Wh", "kWh", "MWh", "GWh", "TWh", "cal", "kcal", "Mcal", "Gcal", "thm"})
 MAX_DAYS = 32
+BOUNDARIES = {"ac_inverter_output", "dc_charge_controller_output", "mixed_output_generation_sum"}
+HOURLY_AGGREGATIONS = {"independent_outputs", "shared_output_prelimited"}
+BOUNDARY_FIELDS = {"hourly_aggregation", "measurement_boundary", "measurement_boundary_evidence"}
 INVALIDATING_QUALITY_REASONS = frozenset({"unverified_measurement_coverage", "unknown_curtailment",
                                         "curtailed", "unknown_counter_reset", "counter_reset"})
 
@@ -88,8 +92,8 @@ def target_bounds(start, end) -> tuple[datetime, datetime]:
     start, end = utc(start), utc(end)
     if any(value.minute or value.second or value.microsecond for value in (start, end)):
         raise CaptureError("Targets must use complete UTC hour boundaries")
-    if not start < end <= start + timedelta(days=MAX_DAYS):
-        raise CaptureError("Target range must be positive and at most 32 days")
+    if not start < end <= start + timedelta(days=MAX_DAYS, hours=1):
+        raise CaptureError("Target range must be positive and at most 32 days plus one DST hour")
     return start, end
 
 
@@ -98,7 +102,7 @@ def parse_mapping(payload) -> tuple[dict, ...]:
         raise CaptureError("Mapping requires a nonempty mappings list")
     groups, scopes, identifiers = [], set(), set()
     for row in payload["mappings"]:
-        if not isinstance(row, dict) or set(row) != {"inverter_id", "statistic_ids"}:
+        if not isinstance(row, dict) or set(row) - BOUNDARY_FIELDS != {"inverter_id", "statistic_ids"}:
             raise CaptureError("Each mapping requires inverter_id and statistic_ids")
         scope, ids = row["inverter_id"], row["statistic_ids"]
         if not isinstance(scope, str) or not scope.strip() or scope != scope.strip() or scope in scopes:
@@ -107,7 +111,19 @@ def parse_mapping(payload) -> tuple[dict, ...]:
             raise CaptureError("statistic_ids must be nonempty strings")
         if len(set(ids)) != len(ids) or identifiers.intersection(ids):
             raise CaptureError("A statistic may be assigned only once")
-        groups.append({"inverter_id": scope, "statistic_ids": list(ids)})
+        if len(ids) > 1 and not BOUNDARY_FIELDS <= row.keys():
+            raise CaptureError("Multiple statistics require aggregation, boundary and provenance declarations")
+        if "hourly_aggregation" in row and (not isinstance(row["hourly_aggregation"], str)
+                or row["hourly_aggregation"] not in HOURLY_AGGREGATIONS):
+            raise CaptureError("Unknown hourly aggregation declaration")
+        if "measurement_boundary" in row and (not isinstance(row["measurement_boundary"], str)
+                or row["measurement_boundary"] not in BOUNDARIES):
+            raise CaptureError("Mapping requires a canonical measurement boundary")
+        if "measurement_boundary_evidence" in row and ("measurement_boundary" not in row
+                or not isinstance(row["measurement_boundary_evidence"], str)
+                or not row["measurement_boundary_evidence"].strip()):
+            raise CaptureError("Mapping requires nonempty boundary provenance")
+        groups.append({**row, "statistic_ids": list(ids)})
         scopes.add(scope)
         identifiers.update(ids)
     return tuple(groups)

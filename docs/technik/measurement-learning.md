@@ -73,6 +73,26 @@ Join und Residual-Fit prüfen dies unabhängig konsistent. Ein Stundenfenster mi
 60 Sekunden Ausfall hat beispielsweise 59 gemessene Minuten/98,33 % Abdeckung,
 keine 60 erfundenen Messminuten.
 
+Der Lerner bindet die gesamte Außenfehlzeit an die ursprüngliche Zieldauer und
+die deklarierte größte Randfehlzeit. Fehlende Randfelder bedeuten nur bei
+vollständigen Außenrändern null. `issued_at + lead_hours` bezeichnet weiterhin
+die **Mitte der ursprünglichen Prognosezelle**, nicht zwingend die Mitte des
+asymmetrischen Messsupports. Zusammen mit `target_duration_seconds` rekonstruiert
+der Lerner beide ursprünglichen Zielgrenzen und prüft jeden Rand sowie die
+deklarierte größte Fehlzeit erneut. Der ursprüngliche Zielbeginn darf nicht
+vor dem Issue und das ursprüngliche Zielende nicht nach dem Fit-Cutoff liegen.
+Vollständige Altsamples ohne diese
+Zusatzmetadaten benötigen den exakten Mittelpunkt ihres eigenen Intervalls.
+Diese Prüfung gilt auch für Validierung, Kalibrierung und den separaten
+Early-Bias-Schattenkandidaten; sie verschiebt weder Messenergie noch Zielzeiten.
+
+Die Leistungstoleranz von 110 % benötigt eine endliche positive Ausgangskappe
+aus dem archivierten Feature oder der expliziten Stufenkonfiguration. Fehlt
+beides, bleibt das Sample ausgeschlossen. Eine vorhandene Featurekappe muss zur
+konfigurierten Kappe passen; bei Vorhersagen gilt dies auch gegenüber der
+tatsächlich übergebenen Live-Kappe. Widersprüche behalten die begrenzte Physik
+ohne Residualkorrektur oder erfundene Unsicherheit.
+
 Energie und Zeit stammen ausschließlich aus den gültigen ganzen ursprünglichen
 Stücken. Der unsichere Reset-/Recovery-/Abregelungsabschnitt bleibt ausgeschlossen;
 das verwirft nicht sämtliche anderen Stücke oder Tage. Explizit inkompatible

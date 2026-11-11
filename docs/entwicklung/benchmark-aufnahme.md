@@ -172,6 +172,24 @@ wird durch die atomare Ersetzung nicht mitverändert.
 
 `capture_actuals.py` liest Recorder-Metadaten und stündliche `change`-Energie. Native `statistics_unit_of_measurement` belegt die gespeicherte Energieeinheit; Legacyalias bleibt lesbar. Displayeinheit darf anders skaliert sein. Zahlen werden ausschließlich aus `request.units.energy` umgerechnet. Fiktive `data/actual-map.json`: `{"mappings":[{"inverter_id":"roof","statistic_ids":["sensor.PRIVATE_production_energy"]}]}`. Summierte IDs brauchen dieselbe erklärte Messgrenze und identische Stundenabdeckung.
 
+Mehrere `statistic_ids` benötigen dieselben drei expliziten Angaben wie die
+[Stundenreferenzen](#topologie-von-stundenbeiträgen-ausdrücklich-erklären):
+`hourly_aggregation`, `measurement_boundary` und `measurement_boundary_evidence`.
+Ungeklärte Mehrfachzuordnungen werden vor dem Recorderabruf und auch bei der
+erneuten Normalisierung alter Captures abgewiesen. Nach fachlicher Prüfung der
+tatsächlichen Topologie die Erklärung in der privaten Zuordnung ergänzen;
+keine automatische Migration und kein nachträglicher Stundenclip. Die drei
+Angaben bleiben im Rohmapping des Captures erhalten. Identische Stundenraster
+allein belegen keine identische physische Messgrenze.
+
+Der Originalintervall-Qualitätsadapter unterstützt weiterhin genau **eine**
+Originalstatistik je Scope. Vorhandene optionale Grenzdeklarationen werden auch
+dort geprüft; ihre Messgrenze muss zur gebundenen Stufenkonfiguration passen.
+Eine Erklärung zur Summe ersetzt weder dessen Quellenbindung noch die
+Ganzintervall-Qualifikation. Capture und Qualitätsadapter erlauben bis zu
+769 echten UTC-Stunden: 32 lokale Tage einschließlich der zusätzlichen
+Herbst-DST-Stunde; im Frühling bleiben 767 Stunden erhalten.
+
 ```bash
 .venv/bin/python scripts/capture_actuals.py \
     --config data/actual-map.json \

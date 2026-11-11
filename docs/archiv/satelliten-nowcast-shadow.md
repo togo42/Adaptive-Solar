@@ -1,8 +1,9 @@
 # Satellitenzusatz als getrennten Nowcast-Shadow vergleichen
 
-Stand: 09.11.2026, separater Versuchshelfer ursprünglich auf Quellbasis 0.2.24;
+Stand: 11.11.2026, separater Versuchshelfer ursprünglich auf Quellbasis 0.2.24;
 Abschnitt 6 beschreibt ausdrücklich den lokalen, nicht veröffentlichten
-0.2.25-MTG-Monitornachtrag.
+0.2.25-MTG-Monitornachtrag; Abschnitt 11 dokumentiert die zugehörige
+Lern-/Recorder-/Journal-Familienkorrektur.
 **Kein historischer Gütevorteil nachgewiesen; keine produktive Aktivierung.**
 Der Helfer verändert weder ForecastEngine, HA-Optionen, Messquellen, Collector,
 Timer, Lernarchive noch die getrennte MTG-Schattenkorrektur. Er wird nicht vom
@@ -566,3 +567,35 @@ EPS-Kohorten-/Mischungswerte und gemockter vollständiger Relayübertragung.
 Die Nachprüfung führt keine echte SSH-/HA-Verbindung und keinen Transfer
 an einen Reviewer aus. Sie ist keine neue externe Serienabnahme, produktive
 Quellenfreigabe oder empirische Prognosegüteprüfung.
+
+## 11. R7-Familienprüfung: Lerninputs, Recordergrenzen und Journalreferenzen
+
+Die R7-Serie zum Quellstand `3eaa566` endet mit acht Befunden und
+`blocked_series`, bei elf erfolgreich nachgeprüften nativen Kontextaudits ohne
+Auditfehler. Diese ursprünglichen Belege bleiben unverändert. Die Bearbeitung
+fasst verwandte Einstiege zusammen; ein bestandener Teilreview ersetzt keinen
+neuen Serienabschluss und keine produktive Laufzeitprüfung.
+
+| Familie und R7-Befunde | Prüfung und resultierender Vertrag |
+| --- | --- |
+| Tooling AS-001/AS-002: EPS-Quorum und Teilaufnahme | Beide Behauptungen am tatsächlichen Parser-/Replaypfad widerlegt: das gewählte Quorum wird bereits vor Familienauswahl erzwungen. Eine neuere Teilantwort rettet keine älteren Mitglieder. `capture_complete` bleibt die ausdrücklich dokumentierte Transferaussage; `ensemble_cohort_complete` und das gewählte Replayquorum bleiben getrennt. |
+| Tooling-interfaces AS-001: Ausgangskappe | Residual-Fit benötigt eine endliche positive Feature- oder konfigurierte Kappe. Vorhersagen prüfen deren Übereinstimmung mit der übergebenen Live-Kappe vor Residualkorrektur. Der gemeinsam genutzte Gatepfad gilt ebenso im Early-Bias-Schattenmodell. |
+| Tooling-interfaces AS-003 und Selection-interfaces AS-002: Lead und Randbilanz | Ursprüngliche Zielmitte, Zieldauer, tatsächlicher Messsupport und deklarierter größter Randverlust müssen gemeinsam passen. Asymmetrische erlaubte Ränder behalten den ursprünglichen Forecastlead; eine pauschale Gleichsetzung mit der Messsupportmitte wäre falsch. Vollständige alte Intervalle bleiben mit ihrem echten Mittelpunkt nutzbar. |
+| Tooling-interfaces AS-002: Recorder-Summen | Alle Recorder-Einstiege verlangen bei mehreren Statistiken die explizite Aggregation, Messgrenze und private Belegreferenz. Rohcapture und erneute Normalisierung bewahren diese Angaben. Der Qualitätsadapter bleibt auf eine Originalstatistik begrenzt und prüft optionale Grenzangaben gegen die gebundene Konfiguration. |
+| Tooling-interfaces AS-004: maximaler DST-Bereich | Recorderaufnahme und nachgelagerter Qualitätsadapter akzeptieren 32 lokale Tage mit 767 beziehungsweise 769 UTC-Stunden. |
+| Selection-interfaces AS-001: Zustandschunk-TTL | Jede Ausgabe speichert eigene Chunks mit ihrer Empfangszeit. Alte Zustandsreferenzen werden nicht auf jüngere Forecasts übertragen; komprimierte Vollpayloads und atomare Chargen behalten ihre eigenen Originalverweise. |
+
+Die Journaländerung verhindert das vorzeitige Ablaufen wiederverwendeter
+Altchunks. Ereignis-/Byteverdrängung kann am Rand des begrenzten Journals
+weiterhin Abhängigkeiten entfernen. Ein vorhandenes Forecastmanifest ist
+deshalb keine Replaygarantie; fehlende Originalchunks bleiben ein sichtbarer
+Gap-/Replayfehler. Die Grenzen von 72 Stunden, 10.000 Ereignissen und 64 MiB
+bleiben unverändert.
+
+Die Lernregressionen liegen getrennt in
+`tests/test_mtg_r7_learning_regressions.py`, Recorder-/Qualitäts-/DST-Fälle in
+`tests/test_mtg_r7_capture_regressions.py`; native Journal-TTL-, Vollpayload-
+und Transaktionstests bleiben in `tests/test_archive_export.py`. Bestehende
+EPS-, Join-, Kalibrierungs-, Revisions- und Fehlerdiagnostikfamilien gehören
+zur gemeinsamen Nachprüfung. Diese synthetischen Nachweise bestätigen weder
+physische Quellenqualität noch einen Prognosevorsprung.

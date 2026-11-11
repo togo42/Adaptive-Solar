@@ -27,7 +27,7 @@ def synthetic_days(first=0, count=50, *, unshaded=False):
                 "day_of_year_sin": math.sin(2 * math.pi * (90 + day) / 365),
                 "day_of_year_cos": math.cos(2 * math.pi * (90 + day) / 365),
                 "temperature_c": 18 + hour / 4, "wind_m_s": 2,
-                "cloud_cover_pct": 10, "lead_hours": hour + 0.5,
+                "cloud_cover_pct": 10, "lead_hours": hour + 0.5, "output_cap_w": 2000.0,
             }
             # Recurring directional obstruction, observed only at shared WR.
             actual = baseline if unshaded else baseline * (0.35 if hour < 10 else 0.9)
@@ -322,7 +322,10 @@ def test_overlapping_whole_targets_are_purged_at_both_chronological_boundaries(m
     for boundary in (report["validation_start"], report["calibration_start"]):
         after = min(row.start for row in rows if row.start.astimezone(zone).date().isoformat() >= boundary)
         before = max((row for row in rows if row.start < after), key=lambda row: row.start)
-        overlapping = replace(before, end=after + timedelta(minutes=30), observed_at=after + timedelta(minutes=35))
+        overlapping = replace(before, end=after + timedelta(minutes=30), observed_at=after + timedelta(minutes=35),
+                              features={**before.features, "lead_hours":
+                                        ((before.start + (after + timedelta(minutes=30) - before.start) / 2)
+                                         - before.issued_at).total_seconds() / 3600})
         rows[rows.index(before)] = overlapping
         removed.append(overlapping)
     blocks, weights = [], learning._weights

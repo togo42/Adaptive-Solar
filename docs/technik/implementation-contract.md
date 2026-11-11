@@ -222,6 +222,11 @@ Schattenzuordnung erzeugen. Details: [Messvertrag](measurement-learning.md#endpu
 
 `core/learning.py`: `ResidualLearner().fit(samples, as_of)`, `.predict(...)` wie oben, Diagnose `.status`. Je Stufe getrennte NWP-/GHI-Baselinemodelle. Zusatzfeatures: `ghi_regime` 0/1, `ghi_nowcast_gain` (NWP 1), `ghi_observation_age_seconds` (NWP 0). Im Kern sind markerfreie Zeilen NWP, unvollständige alte GHI-Marker ungültig. Sensorausfall erlaubt kein GHI-Modell auf roher NWP-Baseline.
 
+Fit-Samples benötigen eine endliche positive `output_cap_w` oder eine explizite
+konfigurierte `output_caps`-Stufenkappe. Beide müssen bei gleichzeitigem Vorliegen
+übereinstimmen; Vorhersagen prüfen eine Featurekappe gegen die übergebene Kappe.
+Fehlende Kappen erlauben keine unbegrenzte 110-%-Plausibilitätsprüfung.
+
 Je Regime eigene chronologische Trainings-/Validierungs-/Kalibrierungs-Zieltage nach lokalem Intervallstart, auch über Mitternacht bei Teilstundenoffsets. Ganze frühere Zielzeilen mit `end > nächster Blockstart` werden an beiden Grenzen entfernt; Gleichheit ist zulässig. Historientage/-stunden danach erneut prüfen, Messenergie nie teilen. `purged_boundary_overlap_rows` nennt entfernte Zeilen. Je Regime: Future-Labels, Nacht, Abregelung, ungültige Daten/Duplikatgewichtung ausschließen. Aktivierung, LeadRange/Kalibrierung nicht aus dem anderen Regime leihen. Solar-Geometrie/Saison erlauben wiederkehrende Verschattung; Stufenzähler identifizieren keine Einzelstrings. Modelle aus Zeilen rekonstruieren, keine Pickles.
 
 Standard: mindestens 28 Zieltage/240 Stunden vereinigter Messdauer, keine vollen Stunden aus Kurzfragmenten. Je aktivem Lead-Bin eigene ausreichende Trainings-/Validierungstage/-stunden, strikt mehr als 5 % MAE-Verbesserung gegen Physik und 60 % gewonnene Validierungstage. Unterstützter Lead: Schnittmenge der Trainings-/Validierungsbereiche; unbelegt/abgelehnt bedeutet Physik. Fehlergrenzen brauchen eigene Kalibrierungstage/-stunden im Bin, keine zertifizierten P10/P90.
@@ -463,18 +468,18 @@ Fragmenten, Gruppen-ID, Indizes und Prüfsumme. Ein kleines Manifest referenzier
 die vollständigen Inhalte; es ersetzt sie nicht durch Summen. Vor Replay werden
 Vollpayload-, Zustands- und Originalwetterabhängigkeiten einschließlich gleicher
 Quelle/Generation, Empfangsgrenze, Inhaltsprüfsummen und deklarierter
-Dekompressionsgrenze geprüft. Fehlende Originale bleiben ein Fehler. Identische
-Zustände werden nur wiederverwendet, solange ihre Chunks nachweislich noch im
-Puffer liegen; bei bereits komprimiertem Vollforecast bleiben dessen eingebettete
-Zustandsverweise unverändert und erhalten eigene Chunks.
+Dekompressionsgrenze geprüft. Fehlende Originale bleiben ein Fehler. Jeder
+Forecast erhält eigene Zustandschunks mit seiner tatsächlichen Empfangszeit,
+auch bei unverändertem Fit. Ein alter Chunkverweis würde sonst früher ablaufen
+als der neuere Forecast. Das gilt ebenso für die unveränderten eingebetteten
+Zustandsverweise bereits komprimierter Vollforecasts.
 
 Die Aufnahme hat insgesamt 64 Ereignisse und 8 MiB Warteschlangenbudget
 einschließlich laufender Writes. Ein vollständiges Forecastpaket wird gemeinsam
 angenommen oder als Aufnahmeverlust gekennzeichnet. Der Journalwriter bestätigt
-Chunks, Nutzdatenmanifeste und vorgemerkte Aufnahmebelege einer Schreibcharge
+Chunks, Nutzdatenmanifeste und Aufnahmebelege einer Schreibcharge
 gemeinsam in einer SQLite-Transaktion einschließlich nötiger Verdrängungen.
-Wiederverwendbare Zustandsreferenzen werden erst nach dem Commit vorgemerkt;
-ein fehlgeschlagener später Datensatz lässt keine vorherigen Teilereignisse
+Ein fehlgeschlagener später Datensatz lässt keine vorherigen Teilereignisse
 der Charge zurück. Journalgrenzen sind
 72 Stunden, 64 MiB Ereignisbytes und 10.000 Ereignisse; keine garantierte
 72-Stunden-Abdeckung. `archive_export` in Diagnostik/Statussensor und

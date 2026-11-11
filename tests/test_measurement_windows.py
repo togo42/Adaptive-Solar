@@ -246,6 +246,7 @@ def test_learner_independently_enforces_the_same_duration_and_edge_policy(durati
                   end=original.start + timedelta(seconds=duration - right),
                   observed_at=original.start + timedelta(seconds=duration),
                   features={**original.features, "target_duration_seconds": duration,
+                            "lead_hours": (original.start - original.issued_at).total_seconds() / 3600 + duration / 7200,
                             "measurement_coverage_fraction": coverage,
                             "measurement_edge_fraction": max(left, right) / duration})
     learner = ResidualLearner().fit([row], EPOCH + timedelta(days=50))

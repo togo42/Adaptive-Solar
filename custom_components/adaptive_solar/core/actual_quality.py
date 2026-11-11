@@ -25,6 +25,7 @@ POLICY = "qualified-original-interval-hour-coverage-v1"
 CONTROL_CONTRACT = "non-restored-control-v1"
 MAX_EVENTS = 500_000
 MAX_BINDINGS = 1024
+_MAPPING_DECLARATIONS = {"hourly_aggregation", "measurement_boundary", "measurement_boundary_evidence"}
 _BINDING_KEYS = {"id", "inverter_id", "statistic_id", "source", "generation",
                  "source_inverter_id", "config_event_id", "config_sha256", "producer_sha256",
                  "valid_from", "valid_to", "measurement_kind", "curtailment_mode", "qualification"}
@@ -152,8 +153,18 @@ def _mappings(values):
         raise ValueError("invalid actual mappings")
     result, used = {}, set()
     for row in values:
-        if not isinstance(row, dict) or set(row) != {"inverter_id", "statistic_ids"}:
+        if not isinstance(row, dict) or set(row) - _MAPPING_DECLARATIONS != {"inverter_id", "statistic_ids"}:
             raise ValueError("invalid actual mapping")
+        if "hourly_aggregation" in row and (not isinstance(row["hourly_aggregation"], str)
+                or row["hourly_aggregation"] not in {"independent_outputs", "shared_output_prelimited"}):
+            raise ValueError("invalid actual aggregation declaration")
+        if "measurement_boundary" in row and (not isinstance(row["measurement_boundary"], str)
+                or row["measurement_boundary"] not in {"ac_inverter_output", "dc_charge_controller_output", "mixed_output_generation_sum"}):
+            raise ValueError("invalid actual measurement boundary")
+        if "measurement_boundary_evidence" in row and ("measurement_boundary" not in row
+                or not isinstance(row["measurement_boundary_evidence"], str)
+                or not row["measurement_boundary_evidence"].strip()):
+            raise ValueError("invalid actual boundary evidence")
         scope, ids = _text(row["inverter_id"]), row["statistic_ids"]
         if not isinstance(ids, list) or len(ids) != 1:
             raise ValueError("quality adapter requires one original statistic per scope")
@@ -175,7 +186,7 @@ def _forecast(event, events):
     return result
 
 
-def _bindings(payload, events, mappings, as_of, generated, configurations=None):
+def _bindings(payload, events, mappings, as_of, generated, configurations=None, mapping_boundaries=None):
     if (not isinstance(payload, dict) or set(payload) != {"schema", "bindings"}
             or payload["schema"] not in {BINDINGS_SCHEMA, CONTINUOUS_BINDINGS_SCHEMA} or not isinstance(payload["bindings"], list)
             or len(payload["bindings"]) > MAX_BINDINGS):
@@ -218,6 +229,9 @@ def _bindings(payload, events, mappings, as_of, generated, configurations=None):
         inverter = next((i for i in site.inverters if i.id == row["source_inverter_id"]), None)
         if inverter is None or inverter.energy_entity_id != row["statistic_id"]:
             raise ValueError("binding must use the exact configured energy statistic")
+        declared_boundary = (mapping_boundaries or {}).get(row["inverter_id"])
+        if declared_boundary is not None and declared_boundary != inverter.measurement_boundary:
+            raise ValueError("actual mapping boundary disagrees with bound configuration")
         if bool(inverter.curtailed_entity_id) != (row["curtailment_mode"] == "signal"):
             raise ValueError("curtailment mode disagrees with configuration")
         facets = row["qualification"]
@@ -372,12 +386,14 @@ def build_quality(events, bindings, mappings, *, start, end, as_of, generated_at
     """
     start, end, as_of = (utc_time(t) for t in (start, end, as_of))
     generated = utc_time(generated_at or datetime.now(UTC))
-    if (not start < end <= start + timedelta(days=32) or as_of > generated
+    if (not start < end <= start + timedelta(days=32, hours=1) or as_of > generated
             or any(t.minute or t.second or t.microsecond for t in (start, end))):
         raise ValueError("invalid UTC target hours or evidence cutoff")
     events, mapping = _events(events), _mappings(mappings)
     configuration_rows, original_references = (None, None) if configurations is None else _configuration_inputs(configurations, events)
-    binding_rows = _bindings(bindings, events, mapping, as_of, generated, configuration_rows)
+    binding_rows = _bindings(bindings, events, mapping, as_of, generated, configuration_rows,
+                             {row["inverter_id"]: row["measurement_boundary"] for row in mappings
+                              if "measurement_boundary" in row})
     prepared = {b["id"]: (_intervals(events, b, as_of, start, end), _config_changes(events, b, as_of, configuration_rows))
                 for b in binding_rows}
     # A configuration attestation covers its whole binding period. Its explicit

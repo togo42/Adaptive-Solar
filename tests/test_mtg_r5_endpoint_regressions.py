@@ -32,7 +32,8 @@ def inputs(*, seconds=4200, gaps=(.9,) * 6, start=START):
         previous = end
     cells = forecast_cells(start.replace(minute=0), count=2)
     for cell in cells:
-        cell["features"] = {**synthetic_days(count=1)[0].features, **cell["features"]}
+        cell["features"] = {**{key: value for key, value in synthetic_days(count=1)[0].features.items()
+                              if key != "output_cap_w"}, **cell["features"]}
     return cells, rows
 
 

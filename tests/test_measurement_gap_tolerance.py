@@ -121,7 +121,7 @@ def rich_forecast(start=START):
     from tests.test_learning import synthetic_days
 
     row = forecast(start)
-    row["features"] = {**synthetic_days(count=1)[0].features, **row["features"]}
+    row["features"] = {**synthetic_days(count=1)[0].features, **row["features"], "output_cap_w": 5000}
     return row
 
 
