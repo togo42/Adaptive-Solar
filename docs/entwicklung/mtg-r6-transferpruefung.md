@@ -19,9 +19,14 @@ hat diese Unterscheidung bereits benannt.
 
 Beispiel: 900 und 1100 W in zwei gleich langen Prognoseteilen ergeben gegenüber
 einem gemessenen Stundenmittel von 1000 W einen richtigen Aufgabenmittelwert und
-keinen Energiefehler. Die Aufgabenmittel-MAE/RMSE sind 0 W; der Monitor meldet auf
-derselben Kurve gegen dieses Messmittel 100 W Stückfehler. Das sind verschiedene
-Maße, kein Nachweis fehlerhafter Aggregation. Fehler von -100 und +300 W in zwei
+keinen Energiefehler. Die Aufgabenmittel-MAE/RMSE sind 0 W. Auch der korrigierte
+MTG-Monitor vergleicht bei **einem ganzen nativen Stundendelta** dessen Mittel
+mit dem über die gesamte Stunde integrierten Prognosemittel und erhält 0 W.
+Die frühere hier genannte Monitor-MAE von 100 W unterstellte unbekannte
+Teilwerte und wurde im begrenzten Abschlussreview als eigener Fehler korrigiert.
+Nur wenn **zwei tatsächlich gemessene Halbstundendeltas** jeweils 1000 W
+belegen, liefert dieselbe Prognose im Monitor 100 W native Stück-MAE/RMSE.
+Fehler von -100 und +300 W in zwei
 verschiedenen gleich langen Aufgaben ergeben dagegen 200 W MAE und rund
 223,61 W RMSE, nicht null. Die Energiefehler behalten ihre absoluten und
 quadrierten Einzelbeiträge ebenfalls.

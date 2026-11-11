@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -13,8 +14,10 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from custom_components.adaptive_solar.core.measurement import MeasurementIndex, blocks, expand_interval
-from custom_components.adaptive_solar.core.models import finite_number
+from custom_components.adaptive_solar.core.archive import canonical_bytes
+from custom_components.adaptive_solar.core.models import SiteConfig, finite_number
 from custom_components.adaptive_solar.core.replay import timestamp
+from custom_components.adaptive_solar.snapshots import config_fingerprints
 from scripts.compare_satellite_nowcast import forecast_events, latest_received_event, read_json
 from scripts.replay_paths import write_output
 
@@ -31,6 +34,7 @@ def _prediction(points, support):
     energy = 0.0
     weighted_errors = []
     for start, end, actual_w in support:
+        delta_energy = 0.0
         cursor = start
         for a, b, power in cells:
             if b <= cursor or a >= end:
@@ -39,17 +43,42 @@ def _prediction(points, support):
                 return None
             stop = min(b, end)
             seconds = (stop - cursor).total_seconds()
-            energy += power * seconds / 3600000
-            weighted_errors.append((power - actual_w, seconds))
+            delta_energy += power * seconds / 3600000
             cursor = stop
             if cursor == end:
                 break
         if cursor != end:
             return None
+        seconds = (end - start).total_seconds()
+        if seconds <= 0:
+            raise ValueError("invalid native measurement support")
+        energy += delta_energy
+        weighted_errors.append((delta_energy * 3600000 / seconds - actual_w, seconds))
     duration = sum(seconds for _, seconds in weighted_errors)
+    if not duration:
+        return None
     return {"forecast_kwh": energy,
             "power_mae_w": sum(abs(error) * seconds for error, seconds in weighted_errors) / duration,
             "power_rmse_w": math.sqrt(sum(error * error * seconds for error, seconds in weighted_errors) / duration)}
+
+
+def _sha256(value):
+    return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
+
+
+def _measurement_identity(part, expected):
+    """Original source pins bind physical labels; absent pins are not invented."""
+    if "source_binding" not in part:
+        return "unknown", "missing_interval_source_binding"
+    binding = part["source_binding"]
+    if not isinstance(binding, dict):
+        return "contradictory", "invalid_interval_source_binding"
+    if any(binding[key] != value or key == "schema" and type(binding[key]) is not int
+           for key, value in expected.items() if key in binding):
+        return "contradictory", "contradictory_interval_source_binding"
+    if set(binding) != set(expected):
+        return "unknown", "incomplete_or_unsupported_interval_source_binding"
+    return "matched", None
 
 
 def _summary(rows):
@@ -84,21 +113,23 @@ def monitor(plan, events, measured):
     as_of, captured = timestamp(plan["as_of"]), timestamp(measured["captured_at"])
     if captured > as_of:
         raise ValueError("measurements were captured after report cutoff")
-    indexes = {}
+    measured_rows = {}
     for row in measured["intervals"]:
         for part in expand_interval(row):
             start, end = timestamp(part["start"]), timestamp(part["end"])
             if end <= start or timestamp(part["observed_at"]) < end:
                 raise ValueError("invalid native measurement interval")
             finite_number(part["energy_kwh"], "energy", 0)
-            indexes.setdefault(part["inverter_id"], []).append((start, end, part))
-    indexes = {stage: MeasurementIndex(rows, as_of) for stage, rows in indexes.items()}
+            measured_rows.setdefault(part["inverter_id"], []).append((start, end, part))
     rows, failures = [], Counter()
     for task in plan["tasks"]:
         cutoff, start, end = (timestamp(task[key]) for key in ("cutoff", "start", "end"))
         stage = task["inverter_id"]
         if start < cutoff or end <= start:
             raise ValueError("invalid fixed forecast task")
+        planned_identity = task.get("history_fingerprint")
+        if planned_identity is not None and not _sha256(planned_identity):
+            raise ValueError("invalid planned physical history fingerprint")
         if cutoff > as_of:
             rows.append({**task, "status": "origin_not_reached", "arms": {}})
             failures["origin_not_reached"] += 1
@@ -114,22 +145,56 @@ def monitor(plan, events, measured):
         payload = event["payload"]
         mtg = payload.get("mtg_shade")
         row.update(event_id=event["event_id"], issued_at=payload["issued_at"], received_at=event["received_at"])
+        site = SiteConfig.from_dict(payload["site"])
+        physical_identity = config_fingerprints(site)[1]
+        row["forecast_history_fingerprint"] = physical_identity
+        inverter = next(inv for inv in site.inverters if inv.id == stage)
+        software = payload.get("software")
+        producer = software.get("source_sha256") if isinstance(software, dict) else None
         if not isinstance(mtg, dict) or mtg.get("inverter_id") != stage or set(mtg.get("arms", {})) != set(ARMS):
             row["status"] = "latest_forecast_has_no_mtg_arms"
+        elif planned_identity is None:
+            row["status"] = "unknown_planned_measurement_identity"
+        elif planned_identity != physical_identity:
+            row["status"] = "contradictory_forecast_measurement_identity"
+        elif not inverter.energy_entity_id or not _sha256(producer):
+            row["status"] = "unknown_forecast_measurement_identity"
         elif end > as_of:
             row["status"] = "target_not_finished"
-        elif stage not in indexes:
+        elif stage not in measured_rows:
             row["status"] = "missing_measurements"
         else:
-            available, reasons = blocks(indexes[stage], start, end)
+            expected = {"schema": 1, "energy_entity_id": inverter.energy_entity_id,
+                        "config_sha256": hashlib.sha256(canonical_bytes(payload["site"])).hexdigest(),
+                        "producer_sha256": producer}
+            bound, identity_counts, identity_reasons = [], Counter(), set()
+            for a, b, part in measured_rows[stage]:
+                # Preserve the index's original future/conflict diagnostics.
+                # Future or unrelated pins cannot invalidate this task's past.
+                if b <= start or a >= end or timestamp(part["observed_at"]) > as_of:
+                    bound.append((a, b, part))
+                    continue
+                identity, reason = _measurement_identity(part, expected)
+                identity_counts[identity] += 1
+                if reason:
+                    identity_reasons.add(reason)
+                if identity == "matched":
+                    bound.append((a, b, part))
+            row.update(measurement_identity_counts=dict(identity_counts),
+                       measurement_identity_reasons=sorted(identity_reasons))
+            index = MeasurementIndex(bound, as_of)
+            available, reasons = blocks(index, start, end)
+            reasons.update(identity_reasons)
             block = max(available, key=lambda value: (value.duration, -value.start.timestamp()), default=None)
             if block is None:
-                row.update(status="no_whole_valid_measurements", measurement_reasons=sorted(reasons))
+                status = ("contradictory_measurement_identity" if identity_counts["contradictory"] else
+                          "unknown_measurement_identity" if identity_counts["unknown"] else "no_whole_valid_measurements")
+                row.update(status=status, measurement_reasons=sorted(reasons))
             else:
                 # Use whole original pieces, never a mean clipped to task bounds.
-                native = [(a, b, part) for a, b, part in indexes[stage].rows
+                native = [(a, b, part) for a, b, part in index.rows
                           if any(sa <= a and b <= sb for sa, sb in block.support)
-                          and not indexes[stage].conflicts.overlaps(a, b)]
+                          and not index.conflicts.overlaps(a, b)]
                 support = [(a, b, part["energy_kwh"] * 3600000 / (b - a).total_seconds()) for a, b, part in native]
                 duration = sum((b - a).total_seconds() for a, b, _ in support)
                 coverage = duration / (end - start).total_seconds()
@@ -160,7 +225,9 @@ def monitor(plan, events, measured):
             "rows": rows, "statistical_acceptance": "not_evaluated",
             "qualification": "native_whole_delta_diagnosis_not_independent_source_certification",
             "warning": "Complete and partial partition paired tasks; primary overlaps both. Scores are task-weighted descriptive diagnostics. "
-                       "Power errors use native piece means, not instantaneous power; overlapping origins are not independent."}
+                       "Each power error compares whole native-delta means once, duration-weighted. "
+                       "Identity counts describe expanded available input rows in the task; missing pins are not inferred. "
+                       "Overlapping origins are not independent."}
 
 
 def main(argv=None):

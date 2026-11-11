@@ -1,23 +1,32 @@
 """Compact shade monitoring compares whole common support and retains losses."""
 from copy import deepcopy
+from dataclasses import replace
 from datetime import timedelta
+import hashlib
 import json
 
 import pytest
 
 from custom_components.adaptive_solar.const import MEASUREMENT_CONTRACT
-from custom_components.adaptive_solar.core.archive import ArchiveJournal, ArchiveStore
+from custom_components.adaptive_solar.core.archive import ArchiveJournal, ArchiveStore, canonical_bytes
+from custom_components.adaptive_solar.core.models import InverterConfig, SiteConfig, StringConfig
 from custom_components.adaptive_solar.core.replay import timestamp
-from scripts.monitor_mtg_shade import ARMS, main, monitor
+from custom_components.adaptive_solar.snapshots import config_fingerprints
+from scripts.monitor_mtg_shade import ARMS, _prediction, main, monitor
 
 
 def inputs():
+    site = SiteConfig(52, 13, "Europe/Berlin", (StringConfig("s", "dc", 5, 30, 180),),
+                      (InverterConfig("dc", max_output_kw=5, output_type="dc",
+                                      energy_entity_id="sensor.synthetic_energy"),))
     plan = {"schema": "mtg-shade-monitor-plan-v1", "as_of": "2026-11-08T12:00:00+00:00", "tasks": [
         {"cutoff": "2026-11-08T09:00:00+00:00", "start": "2026-11-08T09:00:00+00:00",
-         "end": "2026-11-08T10:00:00+00:00", "inverter_id": "dc"}]}
+         "end": "2026-11-08T10:00:00+00:00", "inverter_id": "dc",
+         "history_fingerprint": config_fingerprints(site)[1]}]}
     points = [{"start": "2026-11-08T09:00:00+00:00", "end": "2026-11-08T10:00:00+00:00", "power_w": 1000}]
     event = {"received_at": "2026-11-08T08:59:00+00:00", "sequence": 1, "event_id": "original",
-        "payload": {"issued_at": "2026-11-08T08:58:59+00:00", "site": {"inverters": [{"id": "dc"}]},
+        "payload": {"issued_at": "2026-11-08T08:58:59+00:00", "site": site.to_dict(),
+            "software": {"source_sha256": "a" * 64},
             "mtg_shade": {"inverter_id": "dc", "arms": {
                 name: {"points": deepcopy(points), "windows": {"total": 0}, "decision": {"accepted": False}}
                 for name in ARMS}}}}
@@ -27,6 +36,10 @@ def inputs():
                  {"start": "2026-11-08T09:31:00+00:00", "end": "2026-11-08T10:00:00+00:00",
                   "energy_kwh": 29 / 60, "observed_at": "2026-11-08T10:00:00+00:00", "inverter_id": "dc",
                   "measurement_contract": MEASUREMENT_CONTRACT, "continuity_id": "after", "boundary_reason": "recovery"}]
+    for row in intervals:
+        row["source_binding"] = {"schema": 1, "energy_entity_id": "sensor.synthetic_energy",
+                                 "config_sha256": hashlib.sha256(canonical_bytes(site.to_dict())).hexdigest(),
+                                 "producer_sha256": "a" * 64}
     return plan, [event], {"captured_at": plan["as_of"], "intervals": intervals}
 
 
@@ -195,3 +208,184 @@ def test_cli_reads_real_hash_originals_and_publishes_separate_partial_scores(tmp
     assert result["support_groups"]["partial"]["paired_tasks"] == 1
     assert result["rows"][0]["actual_kwh"] == pytest.approx(59 / 60)
     assert before == {path: path.read_bytes() for path in originals.rglob("*.gz")}
+
+
+@pytest.mark.parametrize("split_forecast", [False, True])
+def test_whole_native_delta_error_does_not_invent_measurements_at_forecast_boundaries(split_forecast):
+    plan, events, measured = inputs()
+    start = timestamp(plan["tasks"][0]["start"])
+    end = start + timedelta(minutes=10)
+    plan["tasks"][0]["end"] = end.isoformat()
+    prototype = measured["intervals"][0]
+    measured["intervals"] = [{**prototype, "end": end.isoformat(), "observed_at": end.isoformat(), "energy_kwh": .25}]
+    middle = start + timedelta(minutes=5)
+    curve = ([(start, middle, 0), (middle, end, 3000)] if split_forecast else [(start, end, 1500)])
+    for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
+        arm["points"] = [{"start": a.isoformat(), "end": b.isoformat(), "power_w": value} for a, b, value in curve]
+    before = deepcopy((plan, events, measured))
+    report = monitor(plan, events, measured)
+    assert report["rows"][0]["status"] == "complete"
+    for value in report["rows"][0]["arms"].values():
+        assert value["forecast_kwh"] == pytest.approx(.25)
+        assert value["energy_bias_kwh"] == pytest.approx(0)
+        assert value["power_mae_w"] == value["power_rmse_w"] == pytest.approx(0)
+    assert (plan, events, measured) == before
+
+
+def test_distinct_native_delta_errors_keep_absolute_squared_and_duration_weights():
+    start = timestamp("2026-11-08T09:00:00+00:00")
+    points = [{"start": (start + timedelta(minutes=a)).isoformat(),
+               "end": (start + timedelta(minutes=b)).isoformat(), "power_w": power}
+              for a, b, power in ((0, 5, 0), (5, 10, 2000), (10, 30, 1000))]
+    result = _prediction(points, [(start, start + timedelta(minutes=10), 500),
+                                  (start + timedelta(minutes=10), start + timedelta(minutes=30), 2000)])
+    assert result["forecast_kwh"] == pytest.approx(.5)
+    assert result["power_mae_w"] == pytest.approx((500 * 600 + 1000 * 1200) / 1800)
+    assert result["power_rmse_w"] == pytest.approx(((500 ** 2 * 600 + 1000 ** 2 * 1200) / 1800) ** .5)
+    # Only forecast energy can be integrated: a missing interior cell means
+    # the indivisible original delta cannot be compared at all.
+    assert _prediction(points[1:], [(start, start + timedelta(minutes=10), 500)]) is None
+
+
+@pytest.mark.parametrize("coalesced", [False, True])
+def test_original_measurement_parts_keep_their_own_errors_after_coalescing(coalesced):
+    plan, events, measured = inputs()
+    start = timestamp(plan["tasks"][0]["start"])
+    middle, end = start + timedelta(minutes=5), start + timedelta(minutes=10)
+    plan["tasks"][0]["end"] = end.isoformat()
+    template = measured["intervals"][0]
+    pieces = [{**template, "start": a.isoformat(), "end": b.isoformat(), "observed_at": b.isoformat(),
+               "energy_kwh": .125, "continuity_id": "native"} for a, b in ((start, middle), (middle, end))]
+    measured["intervals"] = pieces
+    if coalesced:
+        measured["intervals"] = [{**pieces[0], "end": end.isoformat(), "observed_at": end.isoformat(), "energy_kwh": .25,
+                                  "measurement_parts": [[p[key] for key in ("start", "end", "observed_at", "energy_kwh")]
+                                                        for p in pieces]}]
+    for arm in events[0]["payload"]["mtg_shade"]["arms"].values():
+        arm["points"] = [{"start": a.isoformat(), "end": b.isoformat(), "power_w": power}
+                         for a, b, power in ((start, middle, 0), (middle, end, 3000))]
+    result = monitor(plan, events, measured)
+    for value in result["rows"][0]["arms"].values():
+        assert value["energy_bias_kwh"] == pytest.approx(0)
+        assert value["power_mae_w"] == value["power_rmse_w"] == pytest.approx(1500)
+
+
+@pytest.mark.parametrize("field,value", [("schema", 2), ("schema", True), ("energy_entity_id", "sensor.other"),
+                                        ("config_sha256", "b" * 64), ("producer_sha256", "b" * 64)])
+def test_explicit_source_pin_contradictions_cannot_form_a_pair(field, value):
+    plan, events, measured = inputs()
+    for part in measured["intervals"]:
+        part["source_binding"][field] = value
+    result = monitor(plan, events, measured)
+    assert result["paired_tasks"] == 0
+    row = result["rows"][0]
+    assert row["status"] == "contradictory_measurement_identity"
+    assert row["measurement_identity_counts"] == {"contradictory": 2}
+    assert "contradictory_interval_source_binding" in row["measurement_reasons"]
+
+
+@pytest.mark.parametrize("field", ["all", "schema", "energy_entity_id", "config_sha256", "producer_sha256"])
+def test_missing_source_pin_evidence_remains_unknown_and_unpaired(field):
+    plan, events, measured = inputs()
+    for part in measured["intervals"]:
+        if field == "all":
+            del part["source_binding"]
+        else:
+            del part["source_binding"][field]
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "unknown_measurement_identity"
+    assert row["measurement_identity_counts"] == {"unknown": 2}
+    assert row["arms"] == {}
+
+
+@pytest.mark.parametrize("binding", [None, False, [], "unknown"])
+def test_malformed_explicit_source_bindings_are_contradictions(binding):
+    plan, events, measured = inputs()
+    for part in measured["intervals"]:
+        part["source_binding"] = binding
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "contradictory_measurement_identity"
+    assert "invalid_interval_source_binding" in row["measurement_reasons"]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_rejected_whole_source_delta_does_not_erase_independent_bound_support(missing):
+    plan, events, measured = inputs()
+    if missing:
+        measured["intervals"][1].pop("source_binding")
+    else:
+        measured["intervals"][1]["source_binding"]["energy_entity_id"] = "sensor.other"
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support"
+    assert row["measured_seconds"] == 1800
+    assert row["actual_kwh"] == .5
+    assert row["measurement_identity_counts"] == {"matched": 1, "unknown" if missing else "contradictory": 1}
+    assert not row["primary_support_eligible"]
+
+
+@pytest.mark.parametrize("changed", ["latitude", "energy", "cap", "geometry"])
+def test_latest_site_or_meter_change_never_rescues_an_older_matching_forecast(changed):
+    plan, events, measured = inputs()
+    newer = deepcopy(events[0])
+    newer.update(received_at=plan["tasks"][0]["cutoff"], sequence=2, event_id="latest_other_identity")
+    site = SiteConfig.from_dict(newer["payload"]["site"])
+    if changed == "latitude":
+        site = replace(site, latitude=53)
+    elif changed == "energy":
+        site = replace(site, inverters=(replace(site.inverters[0], energy_entity_id="sensor.other"),))
+    elif changed == "cap":
+        site = replace(site, inverters=(replace(site.inverters[0], max_output_kw=4),))
+    else:
+        site = replace(site, strings=(replace(site.strings[0], tilt_deg=40),))
+    newer["payload"]["site"] = site.to_dict()
+    result = monitor(plan, [events[0], newer], measured)
+    assert result["paired_tasks"] == 0
+    assert result["rows"][0]["event_id"] == "latest_other_identity"
+    assert result["rows"][0]["status"] == "contradictory_forecast_measurement_identity"
+
+
+def test_missing_planned_physical_identity_is_not_inferred_from_a_successful_pair():
+    plan, events, measured = inputs()
+    del plan["tasks"][0]["history_fingerprint"]
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "unknown_planned_measurement_identity"
+    assert row["arms"] == {}
+
+
+@pytest.mark.parametrize("value", [False, [], "a", "Z" * 64])
+def test_malformed_planned_physical_identity_fails_input_validation(value):
+    plan, events, measured = inputs()
+    plan["tasks"][0]["history_fingerprint"] = value
+    with pytest.raises(ValueError, match="physical history fingerprint"):
+        monitor(plan, events, measured)
+
+
+@pytest.mark.parametrize("missing", ["energy_entity", "software"])
+def test_missing_forecast_measurement_provenance_remains_unknown(missing):
+    plan, events, measured = inputs()
+    if missing == "software":
+        events[0]["payload"].pop("software")
+    else:
+        site = SiteConfig.from_dict(events[0]["payload"]["site"])
+        site = replace(site, inverters=(replace(site.inverters[0], energy_entity_id=None),))
+        events[0]["payload"]["site"] = site.to_dict()
+        plan["tasks"][0]["history_fingerprint"] = config_fingerprints(site)[1]
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "unknown_forecast_measurement_identity"
+    assert row["arms"] == {}
+
+
+def test_future_or_unrelated_source_contradictions_do_not_invalidate_past_support():
+    plan, events, measured = inputs()
+    future = deepcopy(measured["intervals"][0])
+    future["observed_at"] = "2026-11-08T12:00:01+00:00"
+    future["source_binding"]["energy_entity_id"] = "sensor.other"
+    unrelated = deepcopy(future)
+    unrelated.update(start="2026-11-08T07:00:00+00:00", end="2026-11-08T08:00:00+00:00",
+                     observed_at="2026-11-08T08:00:00+00:00")
+    measured["intervals"].extend((future, unrelated))
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support"
+    assert row["measurement_identity_counts"] == {"matched": 2}
+    assert row["measurement_identity_reasons"] == []
+    assert row["actual_kwh"] == pytest.approx(59 / 60)

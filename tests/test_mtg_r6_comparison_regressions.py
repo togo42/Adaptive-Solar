@@ -48,7 +48,10 @@ def test_native_errors_cancel_only_inside_declared_task_mean(site):
         for key in ("task_mean_power_mae_w", "task_mean_power_rmse_w", "task_energy_mae_kwh"):
             assert summary["scores"][arm][key] == pytest.approx(0)
     native = _prediction(source["payload"]["result"]["points"], [(T, T+HOUR, 1000)])
-    assert native["power_mae_w"] == native["power_rmse_w"] == pytest.approx(100)
+    assert native["power_mae_w"] == native["power_rmse_w"] == pytest.approx(0)
+    separate_native = _prediction(source["payload"]["result"]["points"],
+                                 [(T, T+HOUR/2, 1000), (T+HOUR/2, T+HOUR, 1000)])
+    assert separate_native["power_mae_w"] == separate_native["power_rmse_w"] == pytest.approx(100)
     assert summary["outcomes"] == {"won": 0, "lost": 0, "neutral": 1}
 
 

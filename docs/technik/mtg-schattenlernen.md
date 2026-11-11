@@ -341,8 +341,12 @@ Versuch ab 18 Uhr einschließlich Ausfällen; spätere Erfolge ersetzen ihn nich
 `scripts/monitor_mtg_shade.py` liest vorhandene hashgeprüfte Forecastoriginale
 und einen expliziten nativen Messintervallexport. Ein fester Plan hat Schema
 `mtg-shade-monitor-plan-v1`, `as_of` und `tasks` mit `cutoff`, `start`, `end`,
-`inverter_id`; beispielsweise Morgen- und Resttagaufgaben zu vorher festgelegten
-Origins. Neuester empfangener Forecast je Cutoff zählt, kein älterer Erfolgsersatz.
+`inverter_id` und `history_fingerprint`; beispielsweise Morgen- und Resttagaufgaben
+zu vorher festgelegten Origins. Der Fingerprint ist die vorab eingefrorene
+physische Identität aus `config_fingerprints(SiteConfig)[1]`, einschließlich
+Standort, Ausgangsstufe und Messquellen. Aufgaben verschiedener Entries tragen
+jeweils ihre eigene erwartete Identität. Neuester empfangener Forecast je Cutoff
+zählt; ein jüngerer Standort-/Messquellenwiderspruch erlaubt keinen älteren Ersatz.
 
 ```bash
 .venv/bin/python scripts/monitor_mtg_shade.py data/mtg-monitor-plan.json \
@@ -354,6 +358,28 @@ Der Messinput enthält `captured_at` und originale `intervals`; `observed_at`
 und native `measurement_parts` bleiben erhalten. Gemeldet werden je Aufgabe
 Abdeckung/Fehlzeit, ganze gemessene Energie, Energie-Bias, Leistungs-MAE/RMSE auf
 nativen Stückmitteln, gefrorene Fenster/Faktoren und Aufnahmeentscheidungen.
+Für jedes **ganze native Messdelta** wird zunächst die Prognoseenergie über
+dessen vollständige Dauer integriert. Erst das daraus berechnete Prognosemittel
+wird mit dem gemessenen Deltamittel verglichen; dieser Fehler zählt genau einmal
+mit der vollständigen Messdauer. Prognosezellgrenzen erzeugen keine gemessenen
+Teilwerte. Gegenläufige Fehler verschiedener tatsächlicher Messdeltas bleiben
+in MAE/RMSE erhalten; fehlender Forecastsupport lässt das ganze Delta ungepaart.
+
+Vor Bewertung wird die erwartete physische Identität mit der eingefrorenen
+Forecastkonfiguration verglichen. Jedes verwendete Messdelta benötigt seine
+originale `source_binding` mit `schema=1`, `energy_entity_id`, `config_sha256`
+und `producer_sha256`, passend zur exakten Forecastkonfiguration und deren
+`software.source_sha256`. Widersprüchliche oder fehlende Pins werden nicht
+nachgetragen: die betroffenen ganzen Deltas bleiben ausgeschlossen, unabhängige
+passende Stücke weiterhin nutzbar. `measurement_identity_counts` und
+`measurement_identity_reasons` zeigen diese Fehlmengen nach Expansion, vor
+Indexentdoppelung und nur für bis `as_of` verfügbare, das Ziel schneidende Rows.
+Fehlende Plan-/Forecastidentität beziehungsweise ausschließlich unbekannte
+Messbindungen bleiben als `unknown_*` ungepaart sichtbar; bekannte Widersprüche
+als `contradictory_*`. Alte Pläne ohne erwarteten Fingerprint liefern deshalb
+keine stillschweigend identitätsgeprüften Scores. Die Pins sind Byte-/Zuordnungs-
+nachweise, keine physische Quellenzertifizierung oder neue Qualitätsfreigabe.
+
 Teilunterstützung heißt ausdrücklich `partial_support`, niemals vollständig.
 Kurze Lücken entfernen weder den übrigen Tag noch dessen andere Origins;
 Gewinne, Verluste und Gleichstände werden symmetrisch berichtet. Die primäre

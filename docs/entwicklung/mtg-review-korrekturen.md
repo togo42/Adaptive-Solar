@@ -349,3 +349,31 @@ mit Testplugin 0.13.375, nicht eine vollständige Core-2026.11.1-Prüfung.
 Weder physische Quellenqualität noch produktive Aktivierung, zukünftige
 Banddeckung oder empirische Überlegenheit folgen daraus. Dienstevorlagen
 und historische Readbacks sind keine aktuelle Installationsbestätigung.
+
+## Begrenzter Codeabschluss am 11.11.2026: Monitoring
+
+Der begrenzte Codecheck bestätigte zwei Fehler im eigenständigen
+`monitor_mtg_shade.py`. Die Korrektur umfasst auch den gleichartigen früheren
+Monitorbeleg in der R6-Transferprüfung; die getrennten Aufgabenmittelmetriken
+von `compare_satellite_nowcast.py` ändern sich dadurch nicht.
+
+- **Native Messmittel:** Die Prognoseenergie wird zunächst über jedes ganze
+  ursprüngliche Messdelta integriert. Erst dessen Prognosemittel wird einmal
+  gegen das gemessene Mittel verglichen und mit der echten Deltadauer gewichtet.
+  Zusätzliche Forecastzellgrenzen erzeugen keine zusätzlichen Messwerte.
+- **Messquellenbindung:** Eine feste Aufgabe bindet die physische Konfiguration
+  mit `history_fingerprint`. Der zuletzt verfügbare Forecast muss dazu passen;
+  ein älterer Treffer ersetzt keinen inzwischen widersprüchlichen Forecast.
+  Ganze native Messdeltas benötigen passende ursprüngliche Konfigurations-,
+  Erzeuger- und Messentitätspins. Fehlende Nachweise bleiben unbekannt,
+  widersprüchliche Deltas werden ausgeschlossen und getrennt gezählt.
+- **Vergleichsarchiv:** Die erneute Forderung nach einer isolierten
+  MTG-Modellidentität in `comparison_v1` bleibt unter dem oben dokumentierten
+  operativen Quellenvertrag widerlegt. Der reale Identitätsverlust bleibt eine
+  ausdrückliche Analysegrenze; keine Archivmigration oder rückwirkende
+  Phasenetikettierung wird daraus abgeleitet.
+
+Die regressionsbezogenen Gegenproben stehen in `tests/test_mtg_monitor.py` und
+`tests/test_mtg_r6_comparison_regressions.py`. Ein Monitoringbericht ist weiterhin
+weder Quellenqualifikation noch statistische Modellannahme. Codeprüfung und
+lokale Tests ersetzen keine tatsächliche HA-Inbetriebnahme.
