@@ -328,6 +328,9 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
     observed_at; neither a reread nor a late check backdates the evidence.
     A partial negative mask invalidates the whole hour at its quality revision;
     missing evidence or a partial positive mask alone never advances that axis.
+    Finite, complete queried raw hours are compared at their raw receipt even
+    without positive quality. Conflicting values require explicit selection
+    before any qualified label is exposed; raw-only hours never create labels.
     Explicit invalid or changed predecessor values can contradict an earlier
     accepted hour, but unqualified predecessor support never creates a label
     or advances a positive raw revision.
@@ -340,6 +343,7 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
     selected_receipts = {}
     selected_quality = {}
     qualified_raw_values = {}
+    target_raw_values = {}
     invalid_revisions = {}
     predecessors = {}
     negative_quality = {}
@@ -354,6 +358,11 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
         if cutoff is None or received <= cutoff:
             for key, power in _predecessor_revisions(verified):
                 predecessors.setdefault(key, []).append((received, power))
+            for key, power in _raw_hour_revisions(verified, targets=True):
+                if power is None:
+                    invalid_revisions.setdefault(key, []).append(received)
+                else:
+                    target_raw_values.setdefault(key, set()).add(power)
         quality_provenance = verified["normalization"]["quality_provenance"]
         quality_validated = utc(quality_provenance["validated_at"]) if quality_provenance else None
         quality_known = max(received, quality_validated) if quality_validated else received
@@ -407,6 +416,8 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
                 selected_quality[key] = record_quality
     invalid_quality = _quality_invalidations(selected, negative_quality)
     for key, row in selected.items():
+        if any(power != row["power_w"] for power in target_raw_values.get(key, ())):
+            raise CaptureError("Conflicting actual revisions require explicit archive selection")
         if (any(stamp >= selected_receipts[key] for stamp in invalid_revisions.get(key, ()))
                 or any(stamp >= selected_receipts[key] and (power is None or power != row["power_w"])
                        for stamp, power in predecessors.get(key, ()))
@@ -446,38 +457,55 @@ def _predecessor_revisions(verified):
     change=None is invalid data, not a missing query-context placeholder.
     A missing row or incomplete aggregate alone asserts no contradiction.
     """
+    return _raw_hour_revisions(verified, targets=False)
+
+
+def _raw_hour_revisions(verified, *, targets):
+    """Read comparable raw aggregates, without releasing or requalifying labels.
+
+    Target revisions retain all available finite values; predecessor context
+    keeps its separate receipt-ordered invalidation/recovery contract.
+    Missing members or unverified units provide no comparable aggregate.
+    """
     raw = verified["raw"]
-    stop = utc(raw["target_start"])
-    if stop > utc(verified["retrieved_at"]):
-        return []
-    start = stop - timedelta(hours=1)
-    timestamp = start.timestamp() * 1000
+    start, end = utc(raw["target_start"]), utc(raw["target_end"])
+    if not targets:
+        start, end = start - timedelta(hours=1), start
+    received = utc(verified["retrieved_at"])
     metadata = {row["statistic_id"]: row for row in raw["metadata"]}
     factor = ENERGY_FACTORS[raw["request"]["units"]["energy"]]
+    indexed = {key: {row["start"]: row for row in (raw["statistics"].get(key) or ())}
+               for key in raw["request"]["statistic_ids"]}
     result = []
-    for mapping in raw["mappings"]:
-        values, complete, invalid = [], True, False
-        for statistic in mapping["statistic_ids"]:
-            row = next((row for row in (raw["statistics"].get(statistic) or ()) if row["start"] == timestamp), None)
-            if row is None:
-                complete = False
-                continue
-            change = row.get("change")
-            if not _finite(change) or change < 0:
-                invalid = True
-            else:
-                values.append(change * factor)
-            if not energy_metadata(metadata.get(statistic)):
-                complete = False
-        if invalid:
-            power = None
-        elif complete:
-            power = sum(values) * 1000
-            if not math.isfinite(power):
+    while start < end:
+        stop = start + timedelta(hours=1)
+        if stop > received:
+            break
+        timestamp = start.timestamp() * 1000
+        for mapping in raw["mappings"]:
+            values, complete, invalid = [], True, False
+            for statistic in mapping["statistic_ids"]:
+                row = indexed[statistic].get(timestamp)
+                if row is None:
+                    complete = False
+                    continue
+                change = row.get("change")
+                if not _finite(change) or change < 0:
+                    invalid = True
+                else:
+                    values.append(change * factor)
+                if not energy_metadata(metadata.get(statistic)):
+                    complete = False
+            if invalid:
                 power = None
-        else:
-            continue
-        result.append(((mapping["inverter_id"], start.isoformat(), stop.isoformat()), power))
+            elif complete:
+                power = sum(values) * 1000
+                if not math.isfinite(power):
+                    power = None
+            else:
+                continue
+            result.append(((mapping["inverter_id"], start.isoformat(), stop.isoformat()), power))
+        start = stop
     return result
 
 

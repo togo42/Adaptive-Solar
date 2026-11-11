@@ -206,6 +206,18 @@ Qualitätsmasken werden nicht automatisch durch ältere positive Messintervalle
 überschrieben: Solche Eingaben benötigen zuerst eine gesonderte Klärung.
 Vorhandene Normalisierungen werden gegen ihre ursprüngliche Ableitung geprüft.
 
+Beim späteren Zusammenführen mehrerer Captures sind Rohrevision und positive
+Qualitätsfreigabe getrennt: Ein vollständiger, metadatengültiger geänderter
+Recorderwert einer angefragten Zielstunde ist schon ab seinem Rohdatenempfang
+eine Gegenrevision, auch ohne oder vor einer positiven Qualitätsmaske. Sobald
+ein qualifiziertes Label dieser Stunde bewertet werden soll, verlangen
+widersprüchliche verfügbare Rohwerte eine explizite Archivselektion. Die
+Rohrevision erzeugt selbst weder ein Label noch Ersatzenergie und erneuert
+keine positive Verfügbarkeit. Historische `as_of`-Grenzen und der separate
+Vorlaufvertrag bleiben erhalten; der
+[Recorder-Revisionsvertrag](../entwicklung/benchmark-aufnahme.md) beschreibt
+auch fehlende/ungültige Rohwerte und vollständige Stufensummen.
+
 ## 4. Ergebnis lesen und später anbinden
 
 `summary` enthält je Stufe `total_hours`, `covered_hours`, `qualified_hours`,

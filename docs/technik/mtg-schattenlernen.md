@@ -347,6 +347,10 @@ physische Identität aus `config_fingerprints(SiteConfig)[1]`, einschließlich
 Standort, Ausgangsstufe und Messquellen. Aufgaben verschiedener Entries tragen
 jeweils ihre eigene erwartete Identität. Neuester empfangener Forecast je Cutoff
 zählt; ein jüngerer Standort-/Messquellenwiderspruch erlaubt keinen älteren Ersatz.
+Die Auswahl gilt zuerst für die gesamte gewählte Quelle, erst danach wird die
+Stufenexistenz geprüft. Eine inzwischen entfernte, umbenannte oder gar nicht
+vorhandene Zielstufe bleibt als `latest_forecast_has_no_target_stage` ungepaart;
+sie darf keinen älteren Forecast mit passender Kennung wieder sichtbar machen.
 
 ```bash
 .venv/bin/python scripts/monitor_mtg_shade.py data/mtg-monitor-plan.json \
@@ -379,6 +383,18 @@ Messbindungen bleiben als `unknown_*` ungepaart sichtbar; bekannte Widersprüche
 als `contradictory_*`. Alte Pläne ohne erwarteten Fingerprint liefern deshalb
 keine stillschweigend identitätsgeprüften Scores. Die Pins sind Byte-/Zuordnungs-
 nachweise, keine physische Quellenzertifizierung oder neue Qualitätsfreigabe.
+
+Jedes verfügbare, identitätsgebundene **ganze expandierte Messdelta** muss außerdem
+die bekannte Ausgangskappe der Forecastkonfiguration einschließlich der bisherigen
+110-%-Toleranz einhalten: `E_kWh <= output_cap_w * 1.1 * Dauer_s / 3600000`.
+Das gilt für AC und DC, einzelne Zeilen ohne `measurement_parts` sowie jedes
+Originalstück einer zusammengefassten Zeile. Ein plausibles Gesamtmittel kann
+kein überhohes Teilstück verdecken. Überhohe Deltas werden vollständig ausgeschlossen,
+niemals gekappt; `measurement_energy_rejections` und
+`energy_above_bound_output_cap` weisen sie aus. Rohdaten bleiben unverändert.
+Ursprüngliche Messkonflikte bleiben auch nach diesem Ausschluss wirksam, damit
+eine ungültige Revision keinen älteren gültigen Wert rettet. Nichtendliche,
+negative oder boolesche Energiewerte bleiben ungültige Eingaben ohne Scores.
 
 Teilunterstützung heißt ausdrücklich `partial_support`, niemals vollständig.
 Kurze Lücken entfernen weder den übrigen Tag noch dessen andere Origins;

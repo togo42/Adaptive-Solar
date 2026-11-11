@@ -377,3 +377,26 @@ Die regressionsbezogenen Gegenproben stehen in `tests/test_mtg_monitor.py` und
 `tests/test_mtg_r6_comparison_regressions.py`. Ein Monitoringbericht ist weiterhin
 weder Quellenqualifikation noch statistische Modellannahme. Codeprüfung und
 lokale Tests ersetzen keine tatsächliche HA-Inbetriebnahme.
+
+Die anschließende Familienprüfung ergänzt diese Korrektur um entfernte oder
+umbenannte Stufen: Erst wird der neueste verfügbare Versuch der gewählten
+Archivquelle bestimmt, danach seine Stufenexistenz geprüft. Eine fehlende
+Zielstufe erlaubt keinen Rückgriff auf einen älteren Forecast. Jedes verwendete
+native Messdelta wird außerdem gegen die gebundene AC-/DC-Ausgangskappe mit
+110 Prozent Toleranz geprüft. Überhöhte Energie wird ausgeschlossen, nicht
+gekappt. Widersprüchliche Originalduplikate bleiben auch nach diesem Ausschluss
+als Konflikt erhalten; eine ungültige Revision rettet keinen älteren Wert.
+
+Ein weiterer bestätigter Befund betraf den gemeinsamen Recorderadapter von
+Evaluation und Nowcastvergleich. Vollständige, tatsächlich empfangene
+Recorder-Zielstunden werden nun unabhängig von ihrer positiven Qualitätsfreigabe
+auf Rohwertrevisionen geprüft. Ein endlicher Widerspruch zu einem sonst
+freigegebenen Label verlangt eine explizite Archivauswahl, auch bei fehlender
+oder erst später verfügbarer Qualität. Rohdaten allein erzeugen weiterhin keine
+Labels und verschieben keine positive Freigabezeit. Tatsächlich verfügbare
+ungültige Rohaggregate einschließlich Overflow folgen der bestehenden
+Invalidierungs-/Wiederherstellungssemantik; zukünftige Rohreceipts wirken nicht
+auf frühere Cutoffs. Der getrennte Vorgängerstundenvertrag bleibt erhalten.
+Die Familienregressionen stehen zusätzlich in
+`tests/test_actual_raw_revisions.py`; ältere R5-Nachweise beschreiben noch die
+damalige engere Menge bereits qualifizierter Revisionswerte.

@@ -389,3 +389,183 @@ def test_future_or_unrelated_source_contradictions_do_not_invalidate_past_suppor
     assert row["measurement_identity_counts"] == {"matched": 2}
     assert row["measurement_identity_reasons"] == []
     assert row["actual_kwh"] == pytest.approx(59 / 60)
+
+
+def bind_site(plan, events, measured, site):
+    events[0]["payload"]["site"] = site.to_dict()
+    plan["tasks"][0]["history_fingerprint"] = config_fingerprints(site)[1]
+    for part in measured["intervals"]:
+        part["source_binding"]["config_sha256"] = hashlib.sha256(canonical_bytes(site.to_dict())).hexdigest()
+
+
+@pytest.mark.parametrize("change", ["removed", "renamed"])
+@pytest.mark.parametrize("future", [False, True])
+def test_stage_presence_is_checked_after_latest_source_attempt_without_old_rescue(change, future):
+    plan, events, measured = inputs()
+    original = SiteConfig.from_dict(events[0]["payload"]["site"])
+    if change == "removed":
+        other = InverterConfig("other", max_output_kw=5, output_type="dc", energy_entity_id="sensor.other")
+        other_string = StringConfig("other", "other", 5, 30, 180)
+        original = replace(original, inverters=(*original.inverters, other), strings=(*original.strings, other_string))
+        bind_site(plan, events, measured, original)
+        changed = replace(original, inverters=(other,), strings=(other_string,))
+    else:
+        changed = replace(original, inverters=(replace(original.inverters[0], id="renamed"),),
+                          strings=(replace(original.strings[0], inverter_id="renamed"),))
+    newer = deepcopy(events[0])
+    cutoff = timestamp(plan["tasks"][0]["cutoff"])
+    newer.update(event_id="removed_or_renamed", sequence=2,
+                 received_at=(cutoff + timedelta(seconds=int(future))).isoformat())
+    newer["payload"]["site"] = changed.to_dict()
+    result = monitor(plan, [newer, events[0]], measured)
+    row = result["rows"][0]
+    assert row["event_id"] == ("original" if future else "removed_or_renamed")
+    assert result["paired_tasks"] == int(future)
+    if not future:
+        assert row["status"] == "latest_forecast_has_no_target_stage"
+        assert row["arms"] == {}
+
+
+def test_nonexistent_planned_stage_is_explicitly_unpaired():
+    plan, events, measured = inputs()
+    plan["tasks"][0]["inverter_id"] = "nonexistent"
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["event_id"] == "original"
+    assert row["status"] == "latest_forecast_has_no_target_stage"
+    assert row["arms"] == {}
+
+
+@pytest.mark.parametrize("invalid", [None, False, [], "", " dc"])
+def test_invalid_planned_stage_identifier_fails_input_validation(invalid):
+    plan, events, measured = inputs()
+    plan["tasks"][0]["inverter_id"] = invalid
+    with pytest.raises(ValueError, match="fixed forecast task"):
+        monitor(plan, events, measured)
+
+
+def test_duplicate_stage_configuration_is_rejected_without_old_forecast_rescue():
+    plan, events, measured = inputs()
+    newer = deepcopy(events[0])
+    newer.update(received_at=plan["tasks"][0]["cutoff"], sequence=2, event_id="duplicate_stages")
+    newer["payload"]["site"]["inverters"].append(deepcopy(newer["payload"]["site"]["inverters"][0]))
+    with pytest.raises(ValueError):
+        monitor(plan, [events[0], newer], measured)
+
+
+def cap_inputs(output_type="dc", shape="native", energy=1):
+    plan, events, measured = inputs()
+    site = SiteConfig.from_dict(events[0]["payload"]["site"])
+    site = replace(site, inverters=(InverterConfig("dc", max_output_kw=5, output_type=output_type,
+                                                  energy_entity_id="sensor.synthetic_energy"),))
+    bind_site(plan, events, measured, site)
+    part = {**measured["intervals"][0], "end": plan["tasks"][0]["end"],
+            "observed_at": plan["tasks"][0]["end"], "energy_kwh": energy}
+    if shape == "opaque":
+        for field in ("measurement_contract", "continuity_id", "boundary_reason"):
+            part.pop(field, None)
+    elif shape == "coalesced":
+        middle = timestamp(part["start"]) + timedelta(minutes=30)
+        part["measurement_parts"] = [[part["start"], middle.isoformat(), middle.isoformat(), energy / 2],
+                                     [middle.isoformat(), part["end"], part["end"], energy / 2]]
+    measured["intervals"] = [part]
+    return plan, events, measured
+
+
+@pytest.mark.parametrize("output_type", ["ac", "dc"])
+@pytest.mark.parametrize("shape", ["opaque", "native", "coalesced"])
+@pytest.mark.parametrize("energy,accepted", [(5.5, True), (5.50000001, False), (10, False)])
+def test_each_whole_measurement_respects_exact_bound_output_cap_without_clipping(output_type, shape, energy, accepted):
+    plan, events, measured = cap_inputs(output_type, shape, energy)
+    before = deepcopy(measured)
+    result = monitor(plan, events, measured)
+    row = result["rows"][0]
+    assert result["paired_tasks"] == int(accepted)
+    if accepted:
+        assert row["status"] == "complete" and row["primary_support_eligible"]
+        assert row["actual_kwh"] == energy
+        assert row["measurement_energy_rejections"] == 0
+    else:
+        assert row["status"] == "implausible_measurements"
+        assert row["measurement_energy_rejections"] == (2 if shape == "coalesced" else 1)
+        assert "energy_above_bound_output_cap" in row["measurement_reasons"]
+        assert row["arms"] == {}
+    assert measured == before
+
+
+@pytest.mark.parametrize("shape", ["opaque", "native", "coalesced"])
+@pytest.mark.parametrize("energy", [-.1, float("nan"), float("inf"), True, False])
+def test_corrupt_numeric_energy_is_rejected_before_any_scores(shape, energy):
+    plan, events, measured = cap_inputs(shape=shape)
+    measured["intervals"][0]["energy_kwh"] = energy
+    with pytest.raises(ValueError):
+        monitor(plan, events, measured)
+
+
+def test_overcap_native_part_cannot_hide_inside_a_plausible_coalesced_mean():
+    plan, events, measured = cap_inputs(shape="coalesced")
+    part = measured["intervals"][0]
+    middle = timestamp(part["start"]) + timedelta(minutes=1)
+    part["measurement_parts"] = [[part["start"], middle.isoformat(), middle.isoformat(), .2],
+                                 [middle.isoformat(), part["end"], part["end"], .8]]
+    before = deepcopy(measured)
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support" and row["primary_support_eligible"]
+    assert row["measurement_energy_rejections"] == 1
+    assert row["measured_seconds"] == 3540
+    assert row["actual_kwh"] == .8
+    assert "energy_above_bound_output_cap" in row["measurement_reasons"]
+    assert measured == before
+
+
+def test_identical_native_duplicates_do_not_double_count_measured_duration_or_energy():
+    plan, events, measured = cap_inputs()
+    measured["intervals"].append(deepcopy(measured["intervals"][0]))
+    events[0]["generation"] = "same-generation"
+    result = monitor(plan, [events[0], deepcopy(events[0])], measured)
+    row = result["rows"][0]
+    assert row["status"] == "complete"
+    assert row["measured_seconds"] == 3600
+    assert row["actual_kwh"] == 1
+
+
+@pytest.mark.parametrize("invalid_energy", [2, 10])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_conflicting_measurements_cannot_rescue_the_older_valid_value_after_cap_exclusion(invalid_energy, reverse):
+    plan, events, measured = cap_inputs()
+    measured["intervals"].append({**deepcopy(measured["intervals"][0]), "energy_kwh": invalid_energy})
+    if reverse:
+        measured["intervals"].reverse()
+    result = monitor(plan, events, measured)
+    row = result["rows"][0]
+    assert result["paired_tasks"] == 0
+    assert "overlapping_measurements" in row["measurement_reasons"]
+    assert row["arms"] == {}
+
+
+@pytest.mark.parametrize("overcap", [False, True])
+def test_crossing_delta_uses_its_whole_duration_for_cap_and_is_never_clipped_to_target(overcap):
+    plan, events, measured = cap_inputs()
+    start = timestamp(plan["tasks"][0]["start"])
+    middle = start + timedelta(minutes=1)
+    template = measured["intervals"][0]
+    measured["intervals"] = [
+        {**deepcopy(template), "start": (start - timedelta(minutes=1)).isoformat(), "end": middle.isoformat(),
+         "observed_at": middle.isoformat(), "energy_kwh": 5000 * 1.1 * 120 / 3600000 + int(overcap) * .001},
+        {**deepcopy(template), "start": middle.isoformat(), "energy_kwh": 59 / 60},
+    ]
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "partial_support"
+    assert row["measurement_energy_rejections"] == int(overcap)
+    assert row["measured_seconds"] == 3540
+    assert row["actual_kwh"] == pytest.approx(59 / 60)
+
+
+def test_future_overcap_revision_cannot_revoke_available_native_support():
+    plan, events, measured = cap_inputs()
+    future = {**deepcopy(measured["intervals"][0]), "energy_kwh": 10,
+              "observed_at": "2026-11-08T12:00:01+00:00"}
+    measured["intervals"].append(future)
+    row = monitor(plan, events, measured)["rows"][0]
+    assert row["status"] == "complete"
+    assert row["measurement_energy_rejections"] == 0
+    assert row["actual_kwh"] == 1

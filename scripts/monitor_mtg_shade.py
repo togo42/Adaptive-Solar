@@ -107,7 +107,7 @@ def _summary(rows):
 
 
 def monitor(plan, events, measured):
-    """Fixed origins, latest actual attempt, identical whole support for all arms."""
+    """Fixed origins in one selected source, identical whole support for all arms."""
     if plan.get("schema") != "mtg-shade-monitor-plan-v1":
         raise ValueError("unsupported MTG monitoring plan")
     as_of, captured = timestamp(plan["as_of"]), timestamp(measured["captured_at"])
@@ -125,7 +125,8 @@ def monitor(plan, events, measured):
     for task in plan["tasks"]:
         cutoff, start, end = (timestamp(task[key]) for key in ("cutoff", "start", "end"))
         stage = task["inverter_id"]
-        if start < cutoff or end <= start:
+        if (start < cutoff or end <= start or not isinstance(stage, str)
+                or not stage.strip() or stage != stage.strip()):
             raise ValueError("invalid fixed forecast task")
         planned_identity = task.get("history_fingerprint")
         if planned_identity is not None and not _sha256(planned_identity):
@@ -134,8 +135,9 @@ def monitor(plan, events, measured):
             rows.append({**task, "status": "origin_not_reached", "arms": {}})
             failures["origin_not_reached"] += 1
             continue
-        candidates = [event for event in events if timestamp(event["received_at"]) <= cutoff
-                      and any(inv["id"] == stage for inv in event["payload"]["site"]["inverters"])]
+        # CLI events are already source-selected. Select its latest attempt
+        # before inspecting stage/configuration, never rescue a removed stage.
+        candidates = [event for event in events if timestamp(event["received_at"]) <= cutoff]
         event = latest_received_event(candidates)
         row = {**task, "status": "missing_forecast", "arms": {}}
         rows.append(row)
@@ -148,10 +150,12 @@ def monitor(plan, events, measured):
         site = SiteConfig.from_dict(payload["site"])
         physical_identity = config_fingerprints(site)[1]
         row["forecast_history_fingerprint"] = physical_identity
-        inverter = next(inv for inv in site.inverters if inv.id == stage)
+        inverter = next((inv for inv in site.inverters if inv.id == stage), None)
         software = payload.get("software")
         producer = software.get("source_sha256") if isinstance(software, dict) else None
-        if not isinstance(mtg, dict) or mtg.get("inverter_id") != stage or set(mtg.get("arms", {})) != set(ARMS):
+        if inverter is None:
+            row["status"] = "latest_forecast_has_no_target_stage"
+        elif not isinstance(mtg, dict) or mtg.get("inverter_id") != stage or set(mtg.get("arms", {})) != set(ARMS):
             row["status"] = "latest_forecast_has_no_mtg_arms"
         elif planned_identity is None:
             row["status"] = "unknown_planned_measurement_identity"
@@ -167,28 +171,43 @@ def monitor(plan, events, measured):
             expected = {"schema": 1, "energy_entity_id": inverter.energy_entity_id,
                         "config_sha256": hashlib.sha256(canonical_bytes(payload["site"])).hexdigest(),
                         "producer_sha256": producer}
-            bound, identity_counts, identity_reasons = [], Counter(), set()
+            bound, source_bound, identity_counts, identity_reasons = [], [], Counter(), set()
+            rejected_energy = 0
             for a, b, part in measured_rows[stage]:
                 # Preserve the index's original future/conflict diagnostics.
                 # Future or unrelated pins cannot invalidate this task's past.
                 if b <= start or a >= end or timestamp(part["observed_at"]) > as_of:
                     bound.append((a, b, part))
+                    source_bound.append((a, b, part))
                     continue
                 identity, reason = _measurement_identity(part, expected)
                 identity_counts[identity] += 1
                 if reason:
                     identity_reasons.add(reason)
                 if identity == "matched":
-                    bound.append((a, b, part))
+                    source_bound.append((a, b, part))
+                    limit = inverter.output_cap_w * 1.1 * (b - a).total_seconds() / 3600000
+                    if part["energy_kwh"] > limit:
+                        rejected_energy += 1
+                    else:
+                        bound.append((a, b, part))
             row.update(measurement_identity_counts=dict(identity_counts),
-                       measurement_identity_reasons=sorted(identity_reasons))
+                       measurement_identity_reasons=sorted(identity_reasons),
+                       measurement_energy_rejections=rejected_energy)
             index = MeasurementIndex(bound, as_of)
+            if rejected_energy:
+                # An implausible same-source revision/overlap must not rescue
+                # an older valid duplicate when the bad whole delta is removed.
+                index.conflicts = MeasurementIndex(source_bound, as_of).conflicts
             available, reasons = blocks(index, start, end)
             reasons.update(identity_reasons)
+            if rejected_energy:
+                reasons.add("energy_above_bound_output_cap")
             block = max(available, key=lambda value: (value.duration, -value.start.timestamp()), default=None)
             if block is None:
                 status = ("contradictory_measurement_identity" if identity_counts["contradictory"] else
-                          "unknown_measurement_identity" if identity_counts["unknown"] else "no_whole_valid_measurements")
+                          "unknown_measurement_identity" if identity_counts["unknown"] else
+                          "implausible_measurements" if rejected_energy else "no_whole_valid_measurements")
                 row.update(status=status, measurement_reasons=sorted(reasons))
             else:
                 # Use whole original pieces, never a mean clipped to task bounds.

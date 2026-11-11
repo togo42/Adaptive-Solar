@@ -241,6 +241,27 @@ positivem Istwert darf einen Rohwertkonflikt nicht verdecken. Widersprüchliche
 Capturemengen erfordern explizite Archivselektion, nicht eine günstige
 Eingabereihenfolge; erst nach `as_of` verfügbare Revisionen wirken nicht früher.
 
+Für angefragte **Zielstunden** gilt dies ab dem tatsächlichen Rohdatenempfang,
+auch wenn ein Capture noch keine vollständige positive Qualitätsmaske hat oder
+deren `validated_at` erst später liegt. Ein vollständiger, metadatengültiger
+Rohwert von 0,9 kWh widerspricht deshalb einem freigegebenen Wert von 1 kWh,
+bevor der neue Wert selbst als Label verfügbar ist. Auch eine ältere
+unqualifizierte Gegenrevision darf nicht hinter einer neueren positiven
+Freigabe verschwinden. Verglichen werden vollständige Stufensummen in
+kanonischen Einheiten, nicht einzelne Teilzähler gegen eine Gesamtsumme.
+Fehlende, unvollständige oder metadatenunbestätigte Summen werden nicht als
+endliche Gegenmessung erfunden; die bestehenden Rohfehler-/Qualitätssperren
+bleiben separat wirksam. Auch ein Überlauf der Rohsumme, Einheitenumrechnung
+oder Leistung wird ohne positive Qualitätsfreigabe ab dem Rohreceipt als
+ungültige Revision erkannt; eine spätere regulär qualifizierte Rohrevision
+kann diese Invalidierung nach dem bestehenden Zeitvertrag aufheben.
+Ohne qualifiziertes Label bleibt eine rein rohe
+Capturemenge ohne bewertbare Istwerte. Ein identischer unqualifizierter
+Reread erneuert weder `observed_at` noch eine positive Rohrevision.
+Diese Korrektur erweitert den früher nur für qualifizierte Records belegten
+R5-Revisionsvergleich; die damaligen Originalnachweise bleiben historisch.
+Die nachfolgende Vorlaufregel behält ihren gesonderten Revisionsvertrag.
+
 Erst nach tatsächlicher Prüfung `--quality data/actual-quality.json` ergänzen. Unbekannte Qualität ausschließen; später geprüfte Masken behalten ihre echte Verfügbarkeitszeit, keine rückdatierten Labels. Integrierte Leistung ist keine native Gerätezählung: zusätzlich Verfügbarkeit, Abdeckung, Reset-/Integrationsverhalten und unabhängige Referenz prüfen. Ein Gesamtzähler qualifiziert nicht automatisch Teilzähler; nominelles Hardwarelimit ist keine betriebliche Abregelung.
 
 Archiviert werden native WS-Millisekunden, Metadaten/Einheiten, Rohänderungen und Qualitätsprovenienz. Eine Vorläuferstunde hilft, nach Statistiklücken aufgelaufene Deltas auszuschließen. Recorder-Korrekturen bleiben eigene Revisionen; Widersprüche klären. Spät geprüfte Altstände verdecken keine neuere Invalidierung. Dateisperre schützt Ergänzungen.

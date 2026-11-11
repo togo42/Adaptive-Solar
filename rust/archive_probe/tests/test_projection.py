@@ -42,8 +42,9 @@ PREVIOUS_CONTRACT = {
 
 CURRENT_CONTRACT = {
     **PREVIOUS_CONTRACT,
-    # Mapping declarations and 32-day DST queries remain downstream Python gates.
-    "scripts/capture_actuals.py": "0040847b2c63f74dc2f3a4f34d09a207b9b946e5cd40f047ea833cfeb20d5131",
+    # Mapping/DST and raw-revision selection remain downstream Python gates;
+    # configuration factory and capture normalization APIs are unchanged.
+    "scripts/capture_actuals.py": "6787b6f92e35537371bb4d15cb5e04a1f4581ae72c17c8663d711079a49630f4",
     "custom_components/adaptive_solar/core/actual_quality.py": "8ada5305a042b2884affbe3067c6a711d3fb6b1176caa3af7251c4e445947b0b",
 }
 
