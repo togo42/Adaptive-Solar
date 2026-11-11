@@ -67,6 +67,9 @@ def continuity(row):
 
 def expand_interval(row, *, cap_w=None):
     """Recover only genuine recorded delta endpoints from a coalesced row."""
+    if ("curtailment_measurement_contract" in row
+            and row["curtailment_measurement_contract"] != "non-restored-control-v1"):
+        raise ValueError("unsupported curtailment measurement contract")
     parts = row.get("measurement_parts")
     if parts is None:
         return [row]

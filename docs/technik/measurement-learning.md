@@ -17,6 +17,16 @@ Phase. Reset, ungültiger/unverfügbarer Zähler, ungültige Messfreigabe,
 Abregelung, unplausibler Sprung, zu lange Berichtlücke und Neustart beenden sie.
 Anker und zurückgehaltene Berichte werden weiterhin nicht restauriert.
 
+Der optionale Abregelungsmarker erlaubt ausschließlich
+`curtailment_measurement_contract=non-restored-control-v1`. Ein vorhandener
+unbekannter Wert, einschließlich `null`, ist ein ungültiger Vertrag und wird
+vor Expansion, Join und Historienübernahme abgewiesen. Ein fehlerhafter Primary
+bleibt unverändert schreibgeschützt; ein fehlerhafter Legacy-Store bleibt erhalten,
+während ein neuer Primary neutral beginnen darf. Ein fehlendes Feld behält
+ausdrücklich den bisherigen [bedingten Altdatenvertrag](implementation-contract.md#abregelungsprüfung-und-bestandsdaten-ab-0211):
+keinen Marker nachtragen und keine technische Abregelungsfreiheit erfinden;
+die weitere Lernnutzung verlangt weiterhin Betreiberqualifikation.
+
 **Seit der veröffentlichten Version 0.2.20:** Einheiten numerischer
 HA-Quellen müssen Zeichenketten aus der jeweils
 unterstützten Einheitenmenge sein. Listen, Objekte und andere Typen gelten als

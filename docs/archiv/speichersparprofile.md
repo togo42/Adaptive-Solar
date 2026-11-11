@@ -63,6 +63,12 @@ und Gültigkeitswechsel bleiben sichtbar; ein echter neuer Bericht wird mindeste
 stündlich als Diagnoseprobe durchgelassen. Ohne neue Meldung entsteht kein
 künstlicher Heartbeat und insbesondere kein erfundener Nullwert.
 
+Für Einstrahlung gelten dieselben vier Einheiten wie im nativen Leser:
+`W/m²`, `W/m2`, `kW/m²` und `kW/m2`. Die Grenze von 1600 W/m² wird nach
+Umrechnung geprüft. Ungültige Einheitentypen und die anschließende Erholung
+bleiben vollständig erhalten; sie schalten die Ausdünnung anderer Quellen
+nicht ab.
+
 Die Nachtgrenzen werden aus dem Anlagenstandort berechnet, mit 90 Minuten Schutz
 um Sonnenauf- und -untergang. Fehlt eine verlässliche Nachtgrenze, bleibt die
 volle Aufnahme aktiv. Das schützt auch Tagesrandstunden, deren vollständige

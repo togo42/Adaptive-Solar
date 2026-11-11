@@ -9,7 +9,7 @@ from freezegun import freeze_time
 from homeassistant.core import State
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.adaptive_solar.coordinator import AdaptiveSolarCoordinator
+from custom_components.adaptive_solar.coordinator import AdaptiveSolarCoordinator, state_number
 from custom_components.adaptive_solar.core.models import InverterConfig, SiteConfig, StringConfig
 from custom_components.adaptive_solar.diagnostic_export import (
     CONF_SOURCE_REPORT_PROFILE, FULL, MAX_TRACKED_ENTITIES, NIGHT_SPARSE,
@@ -84,12 +84,39 @@ def test_unchanged_weather_sparse_but_changes_units_and_state_class_retained():
     assert policy.keep(payload(at, "-1", "K", state_class="measurement"), roles, at)
 
 
-@pytest.mark.parametrize("state,unit", [("2", "kW/m²"), ("2", "kW/m2"), ("0.5", "kW/m2")])
-def test_implausible_or_natively_unsupported_irradiance_reports_stay_full(state, unit):
+@pytest.mark.parametrize("state,unit", [("2", "kW/m²"), ("2", "kW/m2")])
+def test_implausible_irradiance_reports_stay_full(state, unit):
     policy = sparse()
     for n in range(2):
         at = NOW + timedelta(seconds=n)
         assert policy.keep(payload(at, state, unit), {"irradiance": "irradiance"}, at)
+
+
+@pytest.mark.parametrize("unit,factor", [("W/m²", 1), ("W/m2", 1), ("kW/m²", 1000), ("kW/m2", 1000)])
+@pytest.mark.parametrize("watts", [500, 1600])
+def test_native_irradiance_aliases_share_sparse_bounds_and_heartbeats(unit, factor, watts):
+    policy = sparse()
+    value = str(watts / factor)
+    state = State("sensor.ghi", value, {"unit_of_measurement": unit}, last_updated=NOW)
+    assert state_number(state, NOW, "irradiance", reported_at=NOW) == watts
+    for seconds, expected in ((0, True), (1, False), (3600, True)):
+        at = NOW + timedelta(seconds=seconds)
+        assert policy.keep(payload(at, value, unit), {"ghi": "irradiance"}, at) is expected
+
+
+@pytest.mark.parametrize("unit", [None, True, False, 0, 1.0, [], {}, {"unit": "W/m2"}, ["W/m2"]])
+def test_invalid_unit_retains_report_and_recovery_without_disabling_other_entities(unit):
+    policy = sparse()
+    roles = {"ghi": "irradiance"}
+    ghi = {**payload(NOW, "0", "W/m2"), "entity_id": "sensor.ghi"}
+    assert policy.keep(payload(NOW), POWER, NOW)
+    assert policy.keep(ghi, roles, NOW)
+    assert policy.keep({**ghi, "attributes": {"unit_of_measurement": unit}}, roles, NOW)
+    assert policy.marker_ready
+    at = NOW + timedelta(seconds=1)
+    assert not policy.keep(payload(at), POWER, at)
+    assert policy.keep({**ghi, "last_reported": at}, roles, at)
+    assert not policy.keep({**ghi, "last_reported": at}, roles, at)
 
 
 def test_day_edges_expired_plan_restart_and_capacity_fail_open_to_full():

@@ -13,6 +13,7 @@ PROFILES = (FULL, NIGHT_SPARSE)
 HEARTBEAT_SECONDS = 3600
 DAY_EDGE_MINUTES = 90
 MAX_TRACKED_ENTITIES = 256
+IRRADIANCE_FACTORS = {"W/m²": 1, "W/m2": 1, "kW/m²": 1000, "kW/m2": 1000}
 
 
 @dataclass(frozen=True)
@@ -108,11 +109,12 @@ class SourceReportPolicy:
         if not kinds or kinds & {"energy", "control", "validity"}:
             return self._retain(payload)
         units = {"power": {"W", "kW", "MW"}, "temperature": {"°C", "°F", "K"},
-                 "irradiance": {"W/m²", "W/m2", "kW/m²"},
+                 "irradiance": IRRADIANCE_FACTORS,
                  "wind": {"m/s", "km/h", "mph", "kn"}}
         state, attrs = payload.get("state"), payload.get("attributes", {})
+        unit = attrs.get("unit_of_measurement")
         if (isinstance(state, bool) or not kinds <= units.keys() or attrs.get("restored")
-                or any(attrs.get("unit_of_measurement") not in units[kind] for kind in kinds)):
+                or not isinstance(unit, str) or any(unit not in units[kind] for kind in kinds)):
             return self._retain(payload)
         try:
             number = float(state)
@@ -129,7 +131,7 @@ class SourceReportPolicy:
                     return self._retain(payload)
             if "wind" in kinds and number * {"m/s": 1, "km/h": 1 / 3.6, "mph": 0.44704, "kn": 0.514444444}[unit] > 150:
                 return self._retain(payload)
-            if "irradiance" in kinds and number * (1000 if unit == "kW/m²" else 1) > 1600:
+            if "irradiance" in kinds and number * IRRADIANCE_FACTORS[unit] > 1600:
                 return self._retain(payload)
         except (ValueError, TypeError, KeyError, OverflowError):
             return self._retain(payload)

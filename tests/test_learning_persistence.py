@@ -1,6 +1,7 @@
 """Feature-contract migration preserves separately validated measured evidence."""
 from datetime import UTC, datetime, timedelta
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
 from freezegun import freeze_time
@@ -94,11 +95,14 @@ async def test_current_learning_contract_roundtrip_preserves_both_regimes_and_ac
 
 
 @pytest.mark.parametrize("legacy", [False, True])
-async def test_control_upgrade_retains_old_evidence_without_certifying_it(hass, legacy):
+@pytest.mark.parametrize("control_marker", ["absent", "non-restored-control-v1"])
+async def test_control_upgrade_retains_old_evidence_without_certifying_it(hass, legacy, control_marker):
     config = SiteConfig(52, 13, "Europe/Berlin", (StringConfig("s", "i", 5, 30, 180),),
                         (InverterConfig("i", 5, curtailed_entity_id="binary_sensor.control"),))
     instance, entry = coordinator(hass, config=config)
     payload = {**instance._stored(), **evidence(instance)}
+    if control_marker != "absent":
+        payload["intervals"][0]["curtailment_measurement_contract"] = control_marker
     store = instance._legacy_store if legacy else instance._store
     await store.async_save(payload)
     with freeze_time(NOW + timedelta(hours=2)):
@@ -106,14 +110,42 @@ async def test_control_upgrade_retains_old_evidence_without_certifying_it(hass, 
         assert instance.intervals == payload["intervals"]
         assert instance.archive == payload["archive"]
         assert instance.daily_snapshots == payload["daily_snapshots"]
-        assert "curtailment_measurement_contract" not in instance.intervals[0]
+        assert instance.intervals[0].get("curtailment_measurement_contract", "absent") == control_marker
         instance.async_commit_setup()
         await instance.async_close()
         restored, _ = coordinator(hass, entry, config)
         await restored.async_restore()
         assert restored.intervals == payload["intervals"]
-        assert "curtailment_measurement_contract" not in restored.intervals[0]
+        assert restored.intervals[0].get("curtailment_measurement_contract", "absent") == control_marker
         await restored.async_close()
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("marker", [None, False, True, 0, 1.5, "", "non-restored-control-v2", [], {},
+                                    ["non-restored-control-v1"], {"contract": "non-restored-control-v1"}])
+async def test_explicit_unknown_control_contract_preserves_original_store_without_reusing_labels(hass, legacy, marker):
+    instance, entry = coordinator(hass)
+    payload = {**instance._stored(), **evidence(instance)}
+    payload["intervals"][0]["curtailment_measurement_contract"] = marker
+    store = instance._legacy_store if legacy else instance._store
+    seed_store(store, payload)
+    original = Path(store.path).read_bytes()
+    with freeze_time(NOW + timedelta(hours=2)):
+        await instance.async_restore()
+        assert instance.archive == instance.intervals == []
+        expected = "invalid_legacy_preserved_new_primary" if legacy else "invalid_primary_preserved_read_only"
+        assert instance._history_storage_status == expected
+        assert instance._store_writable is legacy
+        instance.async_commit_setup()
+        assert instance._persistence_active is legacy
+        await instance.async_close()
+        assert Path(store.path).read_bytes() == original
+        if legacy:
+            # A fresh neutral primary never overwrites or requalifies legacy.
+            fresh, _ = coordinator(hass, entry)
+            await fresh.async_restore()
+            assert fresh.archive == fresh.intervals == []
+            await fresh.async_close()
 
 
 async def test_obsolete_feature_structure_cannot_discard_valid_independent_evidence(hass):

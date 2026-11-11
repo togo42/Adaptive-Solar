@@ -282,6 +282,62 @@ def test_original_parts_cannot_invent_energy_endpoints_or_earlier_availability(k
         expand_interval(row, cap_w=5000)
 
 
+def control_contract_row(shape):
+    row = measured()
+    if shape != "opaque":
+        row = qualified(row)
+    if shape == "coalesced":
+        middle, end = NOW + timedelta(minutes=30), NOW + timedelta(hours=1)
+        row["measurement_parts"] = [
+            [NOW.isoformat(), middle.isoformat(), middle.isoformat(), .5],
+            [middle.isoformat(), end.isoformat(), end.isoformat(), .5],
+        ]
+    return row
+
+
+@pytest.mark.parametrize("shape", ["opaque", "native", "coalesced"])
+@pytest.mark.parametrize("marker", [None, False, True, 0, 1.5, "", "non-restored-control-v2", [], {},
+                                    ["non-restored-control-v1"], {"contract": "non-restored-control-v1"}])
+def test_explicit_unknown_control_contract_cannot_become_expanded_or_joined_evidence(shape, marker):
+    from custom_components.adaptive_solar.core.measurement import expand_interval
+
+    row = {**control_contract_row(shape), "curtailment_measurement_contract": marker}
+    before = deepcopy(row)
+    with pytest.raises(ValueError, match="unsupported curtailment measurement contract"):
+        expand_interval(row, cap_w=5000)
+    with pytest.raises(ValueError, match="unsupported curtailment measurement contract"):
+        join_training([archived()], [row])
+    assert row == before
+
+
+@pytest.mark.parametrize("shape", ["opaque", "native", "coalesced"])
+@pytest.mark.parametrize("marker", ["absent", "non-restored-control-v1"])
+def test_absent_legacy_and_known_control_contracts_keep_exact_support_and_provenance(shape, marker):
+    from custom_components.adaptive_solar.core.measurement import expand_interval
+
+    row = control_contract_row(shape)
+    if marker != "absent":
+        row["curtailment_measurement_contract"] = marker
+    before = deepcopy(row)
+    parts = expand_interval(row, cap_w=5000)
+    assert len(parts) == (2 if shape == "coalesced" else 1)
+    assert sum(part["energy_kwh"] for part in parts) == row["energy_kwh"]
+    assert all(part.get("curtailment_measurement_contract", "absent") == marker for part in parts)
+    sample, = join_training([archived()], [row])
+    assert sample.actual_w == 1000
+    assert row == before
+
+
+@pytest.mark.parametrize("marker", [None, "non-restored-control-v2"])
+def test_endpoint_join_cannot_bypass_an_explicit_unknown_control_contract(marker):
+    cells = forecast_cells(count=2)
+    rows = counter_series(NOW + timedelta(minutes=2), [300] * 12)
+    assert len(join_training(cells, rows)) == 1
+    rows[0]["curtailment_measurement_contract"] = marker
+    with pytest.raises(ValueError, match="unsupported curtailment measurement contract"):
+        join_training(cells, rows)
+
+
 @pytest.mark.parametrize("seconds", [60.001, 300, 600, 900])
 def test_pending_small_burst_waits_for_next_real_slow_counter_report(seconds):
     tracker = EnergyIntervalTracker()
