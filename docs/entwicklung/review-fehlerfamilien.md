@@ -1,6 +1,8 @@
 # Fehlerfamilien gemeinsam prüfen
 
-Stand: 30.10.2026, Entwicklung nach `5a53b08`; keine neue Releaseabnahme.
+Stand: 11.11.2026; Arbeitsablauf einschließlich der Erkenntnisse aus der
+MTG-Inbetriebnahme. Die Inventur der Schreibwege stammt aus der Entwicklung
+nach `5a53b08`; dieses Dokument erteilt keine neue Releaseabnahme.
 Dieser Ablauf ergänzt die [Validierung](validierung.md#4-lokale-prüfung-und-review).
 Transferfreigaben, Quellhashbindung und die Sicherheitsgrenzen externer Reviewer
 bleiben unverändert. Ein lokaler Subagentenreview ist kein Provider-Vollreview.
@@ -48,6 +50,63 @@ Vollreview. Alte akzeptierte Receipts gelten weiterhin ausschließlich für ihre
 ursprünglichen Bytes. Frühere Reviewurteile als historischen Kontext kennzeichnen;
 eine ausdrücklich unabhängige Erstsuche erhält sie erst beim Ergebnisabgleich.
 Ein Volltextscope wird dafür nicht stillschweigend gekürzt.
+
+## Prüfschleifen begrenzen
+
+Die MTG-Arbeit zeigte am 11.11.2026 neben echten Fehlerkorrekturen vermeidbaren
+Prozessaufwand. Diese Unterscheidung gehört zum Abschlussbericht; die Anzahl
+der Durchgänge ist kein Qualitätsnachweis.
+
+| Ursache | Erkenntnis für weitere Aufträge |
+| --- | --- |
+| Verwandte Zeit-, Einheiten-, Quellen- und Grenzwertfehler kamen über mehrere Korrekturrunden hinzu. | Zuerst die betroffene Fehlerfamilie einschließlich Aufrufern und Ausgaben untersuchen; bestätigte Fälle und Regressionen gemeinsam fertigstellen. |
+| Ein Werkzeug importierte einen älteren installierten Quellstand. Eine Laufzeitprüfung erwartete eine andere Neustartquittung; ein erster Kontrollabruf traf noch die Startphase. | Vor dem ersten produktiven Schritt tatsächliche Importpfade und Werkzeugverträge prüfen; Quittung, laufenden Start und abgeschlossene Laufzeitprüfung getrennt behandeln. |
+| Wiederholt erweiterte Prüfumfänge und Änderungen nach dem Einfrieren erzeugten neue Hashbindungen und Nachprüfungen. | Den erforderlichen Umfang und Abschluss vorab bestimmen, Korrekturen vor dem Einfrieren bündeln und weitere Durchgänge konkret begründen. |
+
+Für den nächsten Auftrag gilt:
+
+1. **Ziel und Abschluss festlegen.** Aus dem Nutzerauftrag die erforderlichen
+   Ergebnisse und Nachweise ableiten: Implementierung, Installation, Aktivierung
+   und Messgüte getrennt benennen. Technisch aktiviertes Lernen darf nachts
+   pausieren; eine positive Tagesprobe oder ein späterer Genauigkeitsnachweis
+   wird dadurch nicht zur zusätzlichen Installationsbedingung. Bestehende
+   Kontroll- und Quellenqualitätsgates bleiben wirksam.
+2. **Vorbereitung früh erledigen.** Checkout, fremde Änderungen, Interpreter,
+   tatsächlich importierte Modulpfade und Versionen lesen. Werkzeugantworten
+   anhand ihrer aktuellen Schnittstelle und realen Rückgaben behandeln.
+   Vor einem produktiven Schreibzugriff müssen die verwendeten Importpfade
+   zum geprüften Stand gehören; ein bloß gesetzter `PYTHONPATH` ist kein Beleg.
+3. **Arbeit bündeln.** Bei angeforderter oder sinnvoller Delegation klare
+   Zuständigkeiten und einen gemeinsamen Quellstand vergeben. Bearbeiter liefern
+   konsolidierte Befunde innerhalb ihres Umfangs. Implementierung und
+   Betriebsplanung können parallel vorbereitet werden; Änderungen und abhängige
+   Prüfungen bleiben geordnet. Keine zusätzliche Agenten- oder Modellrunde
+   ohne konkrete Fragestellung.
+4. **Erst korrigieren, dann einfrieren.** Betroffene Familien einschließlich
+   Dokumentation fertigstellen, passende Verhaltenstests ausführen und den
+   integrierten Stand aktiv selbst prüfen. Danach den erforderlichen
+   Reviewumfang einfrieren und die Abschlussprüfung durchführen. Ein neuer
+   Hash allein begründet keinen beliebig erweiterten fachlichen Prüfumfang;
+   geänderte Bytes benötigen trotzdem ihre erforderliche neue Bindung.
+5. **Weitere Prüfungen begründen.** Nach bestandenen erforderlichen Prüfungen
+   zum Abschluss übergehen. Zusätzliche Tests oder Reviews benötigen neue
+   Änderungen, fehlgeschlagene Prüfungen oder ein konkretes ungelöstes Risiko.
+   Unveränderte Nachweise nur innerhalb ihres ursprünglichen Umfangs nutzen;
+   einen Teilreview niemals als Vollabnahme ausgeben. Verlangt das gewählte
+   Integritätsverfahren eine neue Gesamtprüfung, diese gebündelt ausführen.
+6. **Fehler richtig einordnen.** Quellfehler, lokale Umgebung, Transport,
+   Parservertrag und noch laufenden Start unterscheiden. Einen unveränderten
+   deterministischen Fehler nicht durch Wiederholungen oder weitere Reviewer
+   behandeln. Eine Startphase erfordert einen späteren Readback; vor einem
+   erneuten Schreib- oder Neustartbefehl zuerst den tatsächlichen Zustand lesen.
+
+Diese Regeln sparen administrative Wiederholungen. Erforderliche unabhängige
+Prüfungen, unveränderte historische Originale, Hash-/Kontextprüfungen, frische
+Sicherungen und produktive Readbacks bleiben erhalten. Ein neuer Auftrag zur
+Betriebskonfiguration erhält einen eigenen gezielten Nachweis; er öffnet nicht
+automatisch den gesamten abgeschlossenen Implementierungsauftrag erneut.
+Private Fehlerprotokolle, Installationsdaten und Laufzeitbelege bleiben unter
+ignoriertem `data/docs/betrieb/` und werden hier nicht veröffentlicht.
 
 ## Inventur der Schreibwege
 

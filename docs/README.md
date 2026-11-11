@@ -92,7 +92,7 @@ privaten Archivhost voraus; die Prognoseintegration benötigt diesen Host nicht.
 - [Natives Qualitätsbackend aktivieren](archiv/native-qualitaetsbackend.md): explizite Manifestpins, kontrollierte Hostinstallation, Verwendungsnachweis und Rückfall.
 - [Archiv-Laufzeittelemetrie](entwicklung/archiv-laufzeittelemetrie.md): begrenzte Phasenbelege und getrennte Timeout-/Betriebssystemfehler für Archivjobs.
 - [Validierung](entwicklung/validierung.md): prospektiver Messplan und hashgebundener Reviewablauf.
-- [Fehlerfamilien prüfen](entwicklung/review-fehlerfamilien.md): gemeinsame Nachprüfung, Inventur der Schreibwege und Grenzen fokussierter Reviews.
+- [Fehlerfamilien prüfen](entwicklung/review-fehlerfamilien.md): Korrekturen bündeln, Prüfschleifen begrenzen, Import-/Werkzeugverträge früh prüfen und Grenzen fokussierter Reviews erhalten; mit Erkenntnissen aus der MTG-Inbetriebnahme vom 11.11.2026.
 - [MTG-Reviewkorrekturen](entwicklung/mtg-review-korrekturen.md): bestätigte Fehler, native Gegenbeweise und erhaltene Verfügbarkeitsverträge des lokalen Builds 0.2.25; keine neue Serienabnahme.
 - [MTG-Lernzeitprüfung](entwicklung/mtg-lernzeit-pruefung.md): trainingsgebundene Schattenphasen, kausale Holdouts und abgegrenzte Zellmittel-/Nowcasttests.
 - [R6-Kalibrierprüfung](entwicklung/mtg-r6-kalibrierpruefung.md): Radius des tatsächlich veröffentlichten Trainingsmodells mit unverändertem kausalem Aktivierungsreplay und konservativer Issue-Verfügbarkeit.

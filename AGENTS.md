@@ -74,6 +74,14 @@ nötig war. Keine rein kosmetische Dokuänderung als Ersatz für diesen Abgleich
 
 ## Validation Guidelines
 
+Für Fehlerkorrekturen und Inbetriebnahmen den Ablauf in
+`docs/entwicklung/review-fehlerfamilien.md` beachten: Abschluss und Prüfumfang
+vorab festlegen, verwandte Fehler vor einem Nachreview gemeinsam suchen und
+beheben, tatsächliche Importpfade und Werkzeugverträge früh prüfen. Nach den
+erforderlichen bestandenen Prüfungen abschließen; weitere Prüfungen nur bei
+neuen Änderungen, Fehlschlägen oder konkreten offenen Risiken. Erforderliche
+Hashbindungen, unabhängige Prüfungen und produktive Readbacks bleiben erhalten.
+
 Use meaningful behavioral pytest tests for forecast and HA changes. Do not treat
 skipped HA tests as HA validation. Keep target intervals, forecast issue times,
 actual measurement availability, units and curtailment explicit. Preserve missing
