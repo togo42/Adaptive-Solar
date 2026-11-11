@@ -272,6 +272,7 @@ def test_real_learner_lead_range_cannot_double_apply_an_active_target_plant_bias
     from custom_components.adaptive_solar.core.learning import ResidualLearner
     from custom_components.adaptive_solar.core.models import TrainingSample
     first = datetime(2025, 4, 1, tzinfo=UTC)
+    cap_w = site().inverters[0].output_cap_w
     samples = []
     for day in range(50):
         for hour in range(6, 18):
@@ -281,16 +282,19 @@ def test_real_learner_lead_range_cannot_double_apply_an_active_target_plant_bias
             features = {"baseline_w": baseline, "sun_elevation_deg": 40.0,
                 "sun_azimuth_sin": 0.0, "sun_azimuth_cos": -1.0,
                 "day_of_year_sin": 0.5, "day_of_year_cos": 0.5,
-                "temperature_c": 20.0, "wind_m_s": 2.0, "cloud_cover_pct": 0.0, "lead_hours": 1.5}
+                "temperature_c": 20.0, "wind_m_s": 2.0, "cloud_cover_pct": 0.0, "lead_hours": 1.5,
+                "output_cap_w": cap_w}
             samples.append(TrainingSample(issued, start, start + timedelta(hours=1),
                 start + timedelta(hours=1, minutes=1), "i", baseline, baseline - 250, features))
     learner = ResidualLearner().fit(samples, first + timedelta(days=51))
+    assert learner.status["i"]["issues"] == 600
+    assert learner.status["i"]["rejected_rows"] == 0
     report = learner.status["i"]["lead_bins"]["0-6h"]
     assert report["state"] == "active"
     assert report["supported_lead_min_hours"] == report["supported_lead_max_hours"] == 1.5
     probe = dict(samples[0].features)
-    assert learner.predict("i", {**probe, "lead_hours": 0}, probe["baseline_w"], 4500).status == "physics_lead_outside_validated_range"
-    assert learner.predict("i", probe, probe["baseline_w"], 4500).status.startswith("residual_")
+    assert learner.predict("i", {**probe, "lead_hours": 0}, probe["baseline_w"], cap_w).status == "physics_lead_outside_validated_range"
+    assert learner.predict("i", probe, probe["baseline_w"], cap_w).status.startswith("residual_")
     config, issued, hourly, _, _, _, actual = case(10, 0)
     forecasts = (source(hourly, issued),)
     engine = ForecastEngine(config)

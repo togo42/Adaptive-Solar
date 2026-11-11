@@ -88,9 +88,17 @@ Prüfung verlangt dagegen Binärhash und öffentlichen kompakten Quellbaum:
 ```bash
 ADAPTIVE_SOLAR_RUST_MODULE="$(pwd)/artifacts/rust-quality-streaming-target/release/lib_archive_probe.so" \
 ADAPTIVE_SOLAR_RUST_MODULE_SHA256="BINARY_SHA256" \
-ADAPTIVE_SOLAR_QUALITY_SOURCE_ROOT="/ABSOLUTER/EINGEFRORENER/QUELLBAUM" \
+ADAPTIVE_SOLAR_QUALITY_SOURCE_ROOT="/ABSOLUTER/EXPORT/2dd940c3" \
+ADAPTIVE_SOLAR_PREVIOUS_QUALITY_SOURCE_ROOT="/ABSOLUTER/EXPORT/3eaa566" \
 .venv/bin/python -m pytest -q rust/archive_probe/tests/test_projection.py
 ```
+
+Im aktuellen lokalen 0.2.25-Gate sind beide Quellenwurzeln ausdrücklich nötig:
+der erste vollständige öffentliche Export bindet `2dd940c3`, der zweite
+`3eaa566b1ee2b5287e72bb216683d99ec892566d`. Die aktuellen Quellen werden
+zusätzlich aus dem Checkout geprüft. Die historischen Pinpaare bleiben erhalten;
+keiner der Exporte wird durch einen aktuellen neu berechneten Hash ersetzt.
+
 
 Die Differentialtests des Originalreaders bleiben zusätzlich Pflicht. Für den
 neuen Build einen neuen `CARGO_TARGET_DIR` benutzen und ältere gemessene

@@ -37,8 +37,11 @@ SUPPORTED_FACTORY_CONTRACTS = frozenset({
     # (actual_quality, continuous_quality): legacy explicit projection gate.
     ("27d5929efca61383470054a232fb1de7c65460c3e154275b4936563ea2570ef6",
      "f98779199a443d4d97466ee6d9d4ca3922fed977ba745be77d11703036a9c543"),
-    # Current explicit projection + live ArchiveStore differential gates in CI.
+    # Previous explicit projection + live ArchiveStore differential gates in CI.
     ("e50ea6610301d317bee090efd14b113c6a6bf45131463ee21072d0d3871d30db",
+     "bc5e01149ea2f9948cfb33a3eb2cd28155eacbb8ceb952775efe9a8f905bbb4c"),
+    # Same opaque factory; Python retains mapping-boundary and 769-hour gates.
+    ("8ada5305a042b2884affbe3067c6a711d3fb6b1176caa3af7251c4e445947b0b",
      "bc5e01149ea2f9948cfb33a3eb2cd28155eacbb8ceb952775efe9a8f905bbb4c"),
 })
 SUPPORTED_FACTORY_SOURCES = frozenset(factory for factory, _ in SUPPORTED_FACTORY_CONTRACTS)

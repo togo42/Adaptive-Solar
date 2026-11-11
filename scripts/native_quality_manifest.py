@@ -56,7 +56,8 @@ def build_manifest(source_root, release_root, binary, runtime):
             raise ValueError("Native source exceeds byte budget")
         sources[name] = _sha(path)
     if (sources["custom_components/adaptive_solar/core/archive.py"] not in backend.SUPPORTED_ARCHIVE_SOURCES
-            or sources["custom_components/adaptive_solar/core/actual_quality.py"] not in backend.SUPPORTED_FACTORY_SOURCES):
+            or (sources["custom_components/adaptive_solar/core/actual_quality.py"],
+                sources["scripts/continuous_quality.py"]) not in backend.SUPPORTED_FACTORY_CONTRACTS):
         raise ValueError("Native reader or configuration factory is not qualified")
     return {"schema": backend.SCHEMA, "protocol_version": 2, "source_root": release, "sources": sources,
             "binary": {"path": "native/lib_archive_probe.so", "sha256": _sha(binary)},

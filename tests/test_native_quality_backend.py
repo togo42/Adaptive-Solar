@@ -777,18 +777,7 @@ def test_real_kernel_live_archive_matches_full_reference_and_uses_native_read_lo
         ingest(journal, policy_store.store, "test-source")
         # The whole first hour is outside this shortened current raw query.
         policy_store.raw = capture(start=stamp, end=case[4], received=case[-1])
-    root = Path(subject.__file__).resolve().parents[1]
-    library = Path(binary).resolve()
-    manifest = {"schema": "adaptive-solar-native-quality-runtime-v1", "protocol_version": 2,
-                "source_root": str(root),
-                "sources": {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
-                            for name in subject.SOURCE_FILES},
-                "binary": {"path": str(library.relative_to(root)),
-                           "sha256": hashlib.sha256(library.read_bytes()).hexdigest()},
-                "runtime": subject._runtime_snapshot()}
-    path = tmp_path / "real-native-runtime.json"
-    path.write_bytes(canonical(manifest))
-    backend = subject.load_backend(path, hashlib.sha256(path.read_bytes()).hexdigest())
+    backend = real_backend(tmp_path)
     real_lock = archive._lock
     locks = []
 
@@ -814,3 +803,69 @@ def test_real_kernel_live_archive_matches_full_reference_and_uses_native_read_lo
     assert backend.stats["configuration_proofs"] == 1 + configuration_conflict
     assert backend.stats["source_fallbacks"] == 0
     assert backend.stats["closed"]
+
+
+def real_backend(tmp_path):
+    """Use the explicitly supplied built kernel with exact real source/runtime pins."""
+    binary = os.environ.get("ADAPTIVE_SOLAR_TEST_NATIVE_QUALITY_BINARY")
+    if not binary:
+        pytest.skip("Explicit real native-quality binary was not requested")
+    root = Path(subject.__file__).resolve().parents[1]
+    library = Path(binary).resolve()
+    manifest = {"schema": "adaptive-solar-native-quality-runtime-v1", "protocol_version": 2,
+                "source_root": str(root),
+                "sources": {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+                            for name in subject.SOURCE_FILES},
+                "binary": {"path": str(library.relative_to(root)),
+                           "sha256": hashlib.sha256(library.read_bytes()).hexdigest()},
+                "runtime": subject._runtime_snapshot()}
+    path = tmp_path / "real-native-runtime.json"
+    path.write_bytes(canonical(manifest))
+    return subject.load_backend(path, hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+@pytest.mark.parametrize("month,hours", [(6, 2), (3, 767), (10, 769)])
+@pytest.mark.parametrize("boundary", ["ac_inverter_output", "dc_charge_controller_output"])
+def test_real_kernel_preserves_mapping_boundary_gates_and_32_local_days(tmp_path, month, hours, boundary):
+    from datetime import UTC, datetime
+    from zoneinfo import ZoneInfo
+    from tests.test_actual_quality import quality_case
+
+    backend = real_backend(tmp_path)
+    local_start = datetime(2026, month, 1, tzinfo=ZoneInfo("Europe/Berlin"))
+    start = local_start.astimezone(UTC)
+    end = ((local_start + timedelta(days=32)).astimezone(UTC) if month != 6 else start + timedelta(hours=2))
+    assert (end - start).total_seconds() == hours * 3600
+    # Only two hours have original measurement evidence. The longer query must
+    # retain all other hours as missing; this test does not invent 32 measured days.
+    case = quality_case(start)
+    case[1]["schema"] = actual_quality.CONTINUOUS_BINDINGS_SCHEMA
+    row = case[1]["bindings"][0]
+    for facet in row["qualification"].values():
+        facet["validated_at"] = (start - timedelta(hours=2)).isoformat()
+    for event in case[0][1:]:
+        event["payload"]["source_binding"] = {"schema": 1, "energy_entity_id": row["statistic_id"],
+                                              "config_sha256": row["config_sha256"],
+                                              "producer_sha256": row["producer_sha256"]}
+        rehash(event)
+    store = store_case(tmp_path, case)
+    raw = capture(start=start, end=end, received=end + timedelta(hours=1))
+    raw["raw"]["mappings"][0].update(hourly_aggregation="independent_outputs", measurement_boundary=boundary,
+                                     measurement_boundary_evidence="synthetic explicitly declared single output")
+    before_raw, before_bindings = deepcopy(raw), deepcopy(case[1])
+    with freeze_time(end + timedelta(hours=2)):
+        if boundary == "dc_charge_controller_output":
+            for selected in (None, backend):
+                with pytest.raises(ValueError, match="boundary disagrees"):
+                    continuous_quality.derive(store, raw, case[1], backend=selected)
+        else:
+            expected = continuous_quality.derive(store, raw, case[1])
+            result = continuous_quality.derive(store, raw, case[1], backend=backend)
+            assert canonical(result) == canonical(expected)
+            summary = result["quality_derivation"]["summary"]["roof"]
+            assert summary["total_hours"] == hours and summary["qualified_hours"] == 2
+            assert len(result["normalization"]["records"]) == 2
+    assert raw == before_raw and case[1] == before_bindings
+    assert backend.stats["effective_backend"] == "rust"
+    assert backend.stats["sources_projected"] == backend.stats["configuration_proofs"] == 1
+    assert backend.stats["source_fallbacks"] == 0 and backend.stats["closed"]

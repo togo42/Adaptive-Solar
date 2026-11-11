@@ -67,9 +67,12 @@ jobs:
           echo "ADAPTIVE_SOLAR_TEST_NATIVE_QUALITY_BINARY=$GITHUB_WORKSPACE/artifacts/rust-ci/release/lib_archive_probe.so" >> "$GITHUB_ENV"
       - name: Explicit native differential gates
         run: |
-          mkdir -p artifacts/native-contract-source
+          mkdir -p artifacts/native-contract-source artifacts/native-previous-contract-source
           git archive 2dd940c3aa1a00d7291228f24ebaac90b56eef14 custom_components scripts \
             | tar -x -C artifacts/native-contract-source
+          git archive 3eaa566b1ee2b5287e72bb216683d99ec892566d custom_components scripts \
+            | tar -x -C artifacts/native-previous-contract-source
+          export ADAPTIVE_SOLAR_PREVIOUS_QUALITY_SOURCE_ROOT="$GITHUB_WORKSPACE/artifacts/native-previous-contract-source"
           export ADAPTIVE_SOLAR_RUST_MODULE="$ADAPTIVE_SOLAR_TEST_NATIVE_QUALITY_BINARY"
           export ADAPTIVE_SOLAR_RUST_MODULE_SHA256="$(sha256sum "$ADAPTIVE_SOLAR_RUST_MODULE" | cut -d' ' -f1)"
           export ADAPTIVE_SOLAR_QUALITY_SOURCE_ROOT="$GITHUB_WORKSPACE/artifacts/native-contract-source"

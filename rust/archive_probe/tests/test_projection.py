@@ -31,7 +31,7 @@ COMPACT_CONTRACT = {
     "scripts/capture_actuals.py": "50058b837b1d30eb09c4fea33b2ff407c6db1610a3eab3dec7c73f373a214c7e",
     "scripts/actual_quality_io.py": "17e7583b90edf95f49bda1754e4429822b7ad81afc52308f46020e6144f0309c",
 }
-CURRENT_CONTRACT = {
+PREVIOUS_CONTRACT = {
     **COMPACT_CONTRACT,
     # R5 capture corrections retain neutral exclusions and compare raw revisions
     # before status preference. Legacy remains pinned to its original consumer.
@@ -40,11 +40,18 @@ CURRENT_CONTRACT = {
     "custom_components/adaptive_solar/core/actual_quality.py": "e50ea6610301d317bee090efd14b113c6a6bf45131463ee21072d0d3871d30db",
 }
 
+CURRENT_CONTRACT = {
+    **PREVIOUS_CONTRACT,
+    # Mapping declarations and 32-day DST queries remain downstream Python gates.
+    "scripts/capture_actuals.py": "0040847b2c63f74dc2f3a4f34d09a207b9b946e5cd40f047ea833cfeb20d5131",
+    "custom_components/adaptive_solar/core/actual_quality.py": "8ada5305a042b2884affbe3067c6a711d3fb6b1176caa3af7251c4e445947b0b",
+}
+
 
 def test_every_runtime_factory_contract_has_an_explicit_projection_gate():
     assert native_quality_backend.SUPPORTED_FACTORY_CONTRACTS == frozenset(
         (pins["custom_components/adaptive_solar/core/actual_quality.py"], pins["scripts/continuous_quality.py"])
-        for pins in (COMPACT_CONTRACT, CURRENT_CONTRACT))
+        for pins in (COMPACT_CONTRACT, PREVIOUS_CONTRACT, CURRENT_CONTRACT))
 
 
 @pytest.fixture(scope="module")
@@ -59,15 +66,16 @@ def kernel():
     return module
 
 
-@pytest.fixture(scope="module", params=["legacy", "current"])
+@pytest.fixture(scope="module", params=["legacy", "previous", "current"])
 def contract(request):
     # CI's frozen legacy export is not a substitute for the activated factory.
     # Both gates run in the existing CI invocation, without changing Rust code.
-    pins = COMPACT_CONTRACT if request.param == "legacy" else CURRENT_CONTRACT
-    raw = (os.environ.get("ADAPTIVE_SOLAR_QUALITY_SOURCE_ROOT") if request.param == "legacy"
-           else Path(__file__).resolve().parents[3])
+    pins = {"legacy": COMPACT_CONTRACT, "previous": PREVIOUS_CONTRACT, "current": CURRENT_CONTRACT}[request.param]
+    raw = ({"legacy": os.environ.get("ADAPTIVE_SOLAR_QUALITY_SOURCE_ROOT"),
+            "previous": os.environ.get("ADAPTIVE_SOLAR_PREVIOUS_QUALITY_SOURCE_ROOT"),
+            "current": Path(__file__).resolve().parents[3]}[request.param])
     if not raw:
-        pytest.fail("Projection tests require the frozen compact-consumer source root")
+        pytest.fail("Projection tests require both explicitly frozen historical consumer roots")
     root = Path(raw).resolve()
     for name, expected in pins.items():
         assert hashlib.sha256((root / name).read_bytes()).hexdigest() == expected, name

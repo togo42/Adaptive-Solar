@@ -75,7 +75,8 @@ def test_unrelated_data_and_runtime_aliases_do_not_change_source_scope(inputs, t
 
 
 @pytest.mark.parametrize("member", ["custom_components/adaptive_solar/core/archive.py",
-                                     "custom_components/adaptive_solar/core/actual_quality.py"])
+                                     "custom_components/adaptive_solar/core/actual_quality.py",
+                                     "scripts/continuous_quality.py"])
 def test_unqualified_archive_or_factory_source_is_rejected_even_with_fresh_hash(inputs, member):
     (inputs.source / member).write_bytes(b"# different semantics require qualification\n")
     with pytest.raises(ValueError, match="not qualified"):

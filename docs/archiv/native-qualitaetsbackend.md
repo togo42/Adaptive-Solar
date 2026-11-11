@@ -19,6 +19,21 @@ nicht und liest die Quelle mit dem originalen Pythoniterator
 neuen Hostumfang. Tatsächliche Integritätsabweichungen bleiben harte Fehler;
 historische Veröffentlichungs-/Installationsbelege gelten nur für ihre Bytes.
 
+
+Die lokale 0.2.25-Fortschreibung bindet außerdem das neue Fabrikmodul mit
+optionalen Messgrenzendeklarationen und maximal 769 UTC-Stunden für 32 lokale
+Tage über den Herbstwechsel. Opaque Konfigurationsfabrik, Verbraucher und
+Rustprotokoll bleiben dabei unverändert; Deklarationen, Bindungskonflikte und
+Zeitgrenzen werden nach der Projektion weiterhin im selben Pythonpfad geprüft.
+Die beiden bisherigen Quellenpaare bleiben zugelassen. Das explizite
+Projektionsgate prüft daher drei vollständige Quellenverträge: den historischen
+Export `2dd940c3`, den bisherigen Stand `3eaa566` und die aktuellen Quellen.
+Zusätzliche echte Kerneltests vergleichen die vollständigen Python-/Rustberichte
+für 2, 767 und 769 Stunden, einschließlich widersprüchlicher AC-/DC-Messgrenzen.
+Sie lassen fehlende Stunden ungefüllt. Das ist keine physische Quellenfreigabe.
+Auch der Manifestvorbereiter verlangt das qualifizierte Fabrik-/Verbraucherpaar;
+ein bekannter Fabrikhash mit unbekanntem Verbraucher reicht nicht.
+
 ## Aktivierungsvertrag
 
 [`native_quality_backend.py`](../../scripts/native_quality_backend.py) bindet
