@@ -350,6 +350,7 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
     invalid_revisions = {}
     predecessors = {}
     negative_quality = {}
+    scope_boundaries = {}
     cutoff = utc(as_of) if as_of is not None else None
     for capture in captures:
         if not isinstance(capture, dict) or "normalized_at" not in capture or "normalization" not in capture:
@@ -360,6 +361,10 @@ def actual_records_from_captures(captures, *, as_of=None) -> list[dict]:
         received = utc(capture["retrieved_at"])
         raw_values = {}
         if cutoff is None or received <= cutoff:
+            for mapping in verified["raw"]["mappings"]:
+                boundary = mapping.get("measurement_boundary")
+                if boundary is not None and scope_boundaries.setdefault(mapping["inverter_id"], boundary) != boundary:
+                    raise CaptureError("Conflicting measurement boundaries require explicit archive selection or separate inverter scopes")
             for key, power in _predecessor_revisions(verified):
                 predecessors.setdefault(key, []).append((received, power))
             raw_values = dict(_raw_hour_revisions(verified, targets=True))

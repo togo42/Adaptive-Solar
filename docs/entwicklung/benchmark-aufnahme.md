@@ -276,6 +276,17 @@ Diese Korrektur erweitert den früher nur für qualifizierte Records belegten
 R5-Revisionsvergleich; die damaligen Originalnachweise bleiben historisch.
 Die nachfolgende Vorlaufregel behält ihren gesonderten Revisionsvertrag.
 
+Vor dem Zusammenführen prüft der Adapter außerdem alle zum `as_of` tatsächlich
+empfangenen expliziten `measurement_boundary`-Deklarationen je `inverter_id`.
+Widersprüchliche AC-/DC-/gemischte Grenzen verlangen eine explizite
+Archivselektion oder getrennte Scopes, auch bei verschiedenen Zielstunden und
+ohne positive Qualität. Ein späterer Rohreceipt wirkt nicht auf frühere Cutoffs.
+Fehlende Legacydeklarationen bleiben unbekannt und können bekannte Widersprüche
+nicht verdecken. Ein Wechsel von Statistik-Alias, Summenverfahren oder
+Belegreferenz allein ist keine neue physische Messgrenze. Das bestehende
+Recordformat und die gespeicherten Normalisierungen werden nicht erweitert;
+aus fehlenden Angaben wird kein Messgrenzennachweis rekonstruiert.
+
 Erst nach tatsächlicher Prüfung `--quality data/actual-quality.json` ergänzen. Unbekannte Qualität ausschließen; später geprüfte Masken behalten ihre echte Verfügbarkeitszeit, keine rückdatierten Labels. Integrierte Leistung ist keine native Gerätezählung: zusätzlich Verfügbarkeit, Abdeckung, Reset-/Integrationsverhalten und unabhängige Referenz prüfen. Ein Gesamtzähler qualifiziert nicht automatisch Teilzähler; nominelles Hardwarelimit ist keine betriebliche Abregelung.
 
 Archiviert werden native WS-Millisekunden, Metadaten/Einheiten, Rohänderungen und Qualitätsprovenienz. Eine Vorläuferstunde hilft, nach Statistiklücken aufgelaufene Deltas auszuschließen. Recorder-Korrekturen bleiben eigene Revisionen; Widersprüche klären. Spät geprüfte Altstände verdecken keine neuere Invalidierung. Dateisperre schützt Ergänzungen.

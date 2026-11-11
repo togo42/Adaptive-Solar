@@ -435,3 +435,13 @@ gemeinsamen Rest neu berechnet. Ursprüngliche Quellen-/Konflikt-/Messblockgates
 bleiben erhalten; die ursprüngliche Aufgabe bleibt im Plannenner. Vollständige
 und fehlende Dauer sowie strukturelle Auswahl beruhen auf exakten Timedeltas,
 nicht auf der Summe gerundeter Floatsekunden.
+
+Vor dem Zusammenführen prüft der Recorderadapter nun außerdem alle am
+Rohreceipt verfügbaren, ausdrücklich deklarierten `measurement_boundary`-Werte
+je Scope. Widersprüchliche AC-, DC- oder Mischgrenzen verlangen eine explizite
+Archivauswahl beziehungsweise getrennte Scopes, auch für disjunkte Stunden oder
+noch ungeprüfte Rohcaptures. Fehlende Legacyangaben bleiben unbekannt und
+überschreiben keine bekannte Deklaration. Statistikaliase, Aggregationsverfahren
+oder andere Belegreferenzen allein beweisen dagegen keinen physischen
+Grenzwechsel. Normalisierungs- und Recordformate bleiben unverändert;
+Konsistenz ist weiterhin keine physische Messquellenzertifizierung.

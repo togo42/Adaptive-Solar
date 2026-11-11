@@ -397,3 +397,130 @@ def test_original_record_tiebreak_does_not_pair_independent_receipt_and_quality_
     assert row["power_w"] == actual_preferred["normalization"]["records"][0]["power_w"]
     assert row["observed_at"] == QUALITY.isoformat()
     assert json.dumps(originals, sort_keys=True) == frozen
+
+
+def boundary_capture(boundary, *, start=START, received=FIRST, quality="positive", scope="roof"):
+    stop = start + timedelta(hours=1)
+    raw = capture(start=start, end=stop, received=received)
+    raw["raw"]["mappings"][0]["inverter_id"] = scope
+    if boundary is not None:
+        raw["raw"]["mappings"][0]["measurement_boundary"] = boundary
+    evidence = mask(start=start, end=stop)
+    evidence["intervals"][0]["inverter_id"] = scope
+    evidence["provenance"]["validated_at"] = (QUALITY if quality == "late" else received).isoformat()
+    if quality == "missing":
+        evidence = None
+    elif quality == "curtailed":
+        evidence["intervals"][0]["curtailed"] = True
+    elif quality == "unknown":
+        evidence["intervals"][0]["quality"] = "unknown"
+    return actuals.normalize_capture(raw, evidence, normalized_at=max(received, QUALITY) if quality == "late" else received)
+
+
+@pytest.mark.parametrize("boundaries", [("ac_inverter_output", "dc_charge_controller_output"),
+                                           ("ac_inverter_output", "mixed_output_generation_sum"),
+                                           ("dc_charge_controller_output", "mixed_output_generation_sum")])
+@pytest.mark.parametrize("disjoint", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_explicit_mixed_physical_scope_requires_selection_for_same_or_disjoint_hours(boundaries, disjoint, reverse):
+    ac = boundary_capture(boundaries[0])
+    dc = boundary_capture(boundaries[1], start=STOP if disjoint else START, received=LATER)
+    originals = [dc, ac] if reverse else [ac, dc]
+    assert actuals.actual_records_from_captures(originals, as_of=LATER - timedelta(microseconds=1)) == ac["normalization"]["records"]
+    with pytest.raises(actuals.CaptureError, match="measurement boundar.*explicit archive selection"):
+        actuals.actual_records_from_captures(originals, as_of=LATER)
+
+
+@pytest.mark.parametrize("quality", ["positive", "missing", "late", "unknown", "curtailed"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_boundary_scope_conflict_is_known_at_raw_receipt_independently_of_quality(quality, reverse):
+    old = boundary_capture("ac_inverter_output")
+    changed = boundary_capture("dc_charge_controller_output", received=LATER, quality=quality)
+    originals = [changed, old] if reverse else [old, changed]
+    with pytest.raises(actuals.CaptureError, match="measurement boundaries"):
+        actuals.actual_records_from_captures(originals, as_of=LATER)
+    selected = actuals.actual_records_from_captures([changed], as_of=LATER)
+    if quality in {"missing", "late", "unknown"}:
+        assert selected == []
+    else:
+        row, = selected
+        assert row["curtailed"] is (quality == "curtailed")
+        assert row["power_w"] == (None if quality == "curtailed" else 1000)
+        assert row["observed_at"] == LATER.isoformat()
+
+
+def test_raw_only_conflicting_boundaries_are_an_input_conflict_without_creating_labels():
+    ac = boundary_capture("ac_inverter_output", quality="missing")
+    dc = boundary_capture("dc_charge_controller_output", start=STOP, received=LATER, quality="missing")
+    assert actuals.actual_records_from_captures([ac]) == actuals.actual_records_from_captures([dc]) == []
+    for sequence in ([ac, dc], [dc, ac]):
+        with pytest.raises(actuals.CaptureError, match="measurement boundaries"):
+            actuals.actual_records_from_captures(sequence)
+
+
+@pytest.mark.parametrize("order", list(permutations(range(3))))
+def test_unknown_legacy_boundary_cannot_hide_known_physical_scope_conflict(order):
+    originals = [boundary_capture("ac_inverter_output"), boundary_capture(None, received=LATER),
+                 boundary_capture("dc_charge_controller_output", received=QUALITY)]
+    frozen = json.dumps(originals, sort_keys=True)
+    sequence = [originals[index] for index in order]
+    assert len(actuals.actual_records_from_captures(sequence, as_of=LATER)) == 1
+    with pytest.raises(actuals.CaptureError, match="measurement boundaries"):
+        actuals.actual_records_from_captures(sequence, as_of=QUALITY)
+    assert json.dumps(originals, sort_keys=True) == frozen
+
+
+@pytest.mark.parametrize("boundary", ["ac_inverter_output", "dc_charge_controller_output", "mixed_output_generation_sum"])
+def test_consistent_boundaries_and_legacy_unknown_do_not_invent_output_metadata(boundary):
+    originals = [boundary_capture(boundary), boundary_capture(None, received=LATER),
+                 boundary_capture(boundary, start=STOP, received=QUALITY)]
+    for sequence in permutations(originals):
+        rows = actuals.actual_records_from_captures(sequence)
+        assert len(rows) == 2 and all("measurement_boundary" not in row for row in rows)
+    assert "measurement_boundary" not in originals[1]["raw"]["mappings"][0]
+
+
+def test_changed_physical_scope_can_be_explicitly_selected_or_given_a_distinct_name():
+    ac = boundary_capture("ac_inverter_output")
+    dc = boundary_capture("dc_charge_controller_output", received=LATER)
+    assert actuals.actual_records_from_captures([ac]) == ac["normalization"]["records"]
+    assert actuals.actual_records_from_captures([dc]) == dc["normalization"]["records"]
+    other = boundary_capture("dc_charge_controller_output", received=LATER, scope="other")
+    assert {row["inverter_id"] for row in actuals.actual_records_from_captures([ac, other])} == {"roof", "other"}
+
+
+def test_boundary_guard_does_not_confuse_alias_evidence_or_aggregation_with_physical_boundary():
+    first = boundary_capture("ac_inverter_output")
+    revised = unit_revision([0.4, 0.6], "kWh", received=LATER)
+    revised["raw"]["mappings"][0].update(hourly_aggregation="shared_output_prelimited",
+        measurement_boundary_evidence="different valid synthetic reference")
+    revised = actuals.normalize_capture(revised, revised["quality"], normalized_at=LATER)
+    for sequence in ([first, revised], [revised, first]):
+        rows = actuals.actual_records_from_captures(sequence)
+        assert len(rows) == 1 and rows[0]["power_w"] == 1000
+
+
+@pytest.mark.parametrize("invalid", [None, False, 0, [], {}, "ac", "dc", "AC_INVERTER_OUTPUT", "ac_inverter_output ", "unknown"])
+def test_explicit_noncanonical_boundary_values_remain_invalid_originals(invalid):
+    value = boundary_capture(None)
+    value["raw"]["mappings"][0]["measurement_boundary"] = invalid
+    with pytest.raises(actuals.CaptureError, match="canonical measurement boundary"):
+        actuals.actual_records_from_captures([value], as_of=FIRST - timedelta(microseconds=1))
+
+
+@pytest.mark.parametrize("field,value", [("measurement_boundary_evidence", ""), ("measurement_boundary_evidence", None),
+                                         ("hourly_aggregation", "unknown"), ("hourly_aggregation", False)])
+def test_invalid_boundary_metadata_does_not_become_a_valid_scope_declaration(field, value):
+    original = boundary_capture("ac_inverter_output")
+    original["raw"]["mappings"][0][field] = value
+    with pytest.raises(actuals.CaptureError, match="boundary provenance|aggregation declaration"):
+        actuals.actual_records_from_captures([original])
+
+
+def test_reset_quality_cannot_hide_explicit_boundary_change():
+    old = boundary_capture("ac_inverter_output", quality="curtailed")
+    reset = boundary_capture("dc_charge_controller_output", received=LATER)
+    reset["quality"]["intervals"][0]["counter_reset"] = True
+    reset = actuals.normalize_capture(reset, reset["quality"], normalized_at=LATER)
+    with pytest.raises(actuals.CaptureError, match="measurement boundaries"):
+        actuals.actual_records_from_captures([old, reset])
