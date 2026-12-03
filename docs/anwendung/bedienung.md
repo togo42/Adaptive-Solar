@@ -241,9 +241,11 @@ bei Trainingszeilen zusätzlich Ausgabezeit und Regime, sowie technische Gründe
 Je Gruppe höchstens 50 eindeutige Einträge; `total` zählt vollständig,
 `truncated` kennzeichnet Begrenzung oder zusammengefasste gleiche Zeilen.
 Ungültige Originalzeiten sind `null`, nicht die aktuelle Uhrzeit.
-`evaluated_at`, Zielzähler und Detailgruppen bleiben bei Cachehits gemeinsam auf
-dem letzten tatsächlich ausgeführten Fit. Aktueller Forecastzeitpunkt und
-aktuelle Eingangsanzeigen bedeuten daher keine erneute Historienauswertung.
+`alignment` und `rejection_details` zeigen die Zielzähler und Detailgruppen
+des letzten tatsächlich ausgeführten Fits samt dessen `evaluated_at`.
+`current_alignment` enthält die Mess- und Zielzähler der aktuellen Aktualisierung
+mit eigenem `evaluated_at`. Diese Zähler können sich bei Wiederverwendung eines
+Fits weiterentwickeln.
 Die Schnittstelle ist seit 0.2.13 enthalten; ihre Anzeige in einem Dashboard wird separat eingerichtet.
 
 Standardmäßig sind für den Residuallerner mindestens 28 qualifizierte Zieltage und 240 Stunden eindeutiger

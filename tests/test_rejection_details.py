@@ -189,17 +189,21 @@ def test_unknown_times_sort_last_and_regime_breaks_an_otherwise_identical_key():
     assert [item["regime"] for item in collectors[0]["items"][:3]] == ["unknown", "nwp", "ghi"]
 
 
-async def test_new_local_day_refreshes_cutoff_and_finalizes_previously_pending_target(hass):
+async def test_new_local_day_finalizes_unmeasured_target_without_refitting(hass):
     instance, _ = coordinator(hass)
     instance.client.async_forecasts.return_value = (WeatherForecast("best_match", NOW, (
         WeatherPoint(NOW, NOW + timedelta(hours=1), 600, 400, 200, 20, 2, 30),)),)
     for expected_targets, cutoff in enumerate((NOW, NOW + timedelta(days=1))):
         with freeze_time(cutoff):
             await instance._async_update_data()
-        details = instance.learner_status["i"]["training_quality"]["rejection_details"]
-        assert details["evaluated_at"] == detail_time(cutoff)
-        assert details["targets"]["total"] == expected_targets
+        quality = instance.learner_status["i"]["training_quality"]
+        assert quality["current_alignment"]["evaluated_at"] == detail_time(cutoff)
+        assert quality["current_alignment"]["rejected_target_cells"] == expected_targets
+        details = quality["rejection_details"]
+        assert details["evaluated_at"] == detail_time(NOW)
+        assert details["targets"]["total"] == 0
         assert details["rows"]["total"] == 0
+        assert instance.resource_diagnostics["fit_count"] == 1
     await instance.async_close()
 
 
@@ -263,9 +267,12 @@ async def test_coordinator_cache_freezes_same_inputs_and_refreshes_completed_tar
     with freeze_time(NOW + timedelta(hours=2)):
         await instance._async_update_data()
     completed = instance.learner_status["i"]["training_quality"]
-    assert completed["alignment"]["pending_target_cells"] == 0
-    assert completed["rejection_details"]["evaluated_at"] == detail_time(NOW + timedelta(hours=2))
-    assert completed["rejection_details"]["targets"]["total"] == 1
+    assert completed["current_alignment"]["pending_target_cells"] == 0
+    assert completed["current_alignment"]["rejected_target_cells"] == 1
+    assert completed["current_alignment"]["evaluated_at"] == detail_time(NOW + timedelta(hours=2))
+    assert completed["rejection_details"] == first["rejection_details"]
+    assert completed["alignment"] == first["alignment"]
+    assert instance.resource_diagnostics["fit_count"] == 1
     instance._append_interval(payload["intervals"][0])
     with freeze_time(NOW + timedelta(hours=2, minutes=5)):
         await instance._async_update_data()

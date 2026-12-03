@@ -14,14 +14,17 @@ nicht weiterverwendet. Der nächste Aktualisierungslauf versucht den Fit erneut.
 Die Fehlerbehandlung umfasst ausschließlich das optionale Fitten: beliebige Fehler
 der verpflichtenden Physikberechnung werden weitergegeben.
 
-Die Fit-Wiederverwendung prüft neben Historienrevision, lokalem Datum und
-Schattentabelle auch die tatsächlich verbundenen Trainingssamples und deren
-Alignmentdiagnose. Dadurch erzwingen neu abgeschlossene Zielintervalle und neu
-verfügbare Labels einen neuen Fit auch ohne zusätzliche Historienmutation.
-Der Join wird weiterhin bei jedem Lauf berechnet. Ein pauschales Zeitthrottling
-oder eine Wiederverwendung allein nach Revision würde Änderungen an der
-As-of-Verfügbarkeit übersehen. Alle bisherigen Qualitäts- und Historiengates
-bleiben erforderlich.
+Der Koordinator stellt bei jeder Aktualisierung die vollständigen Trainingszeilen
+mit dem aktuellen `as_of` und Schattenzustand zusammen. Der Residualfit ist
+wiederverwendbar, wenn alle Zeilen einschließlich Features und Messsupport
+übereinstimmen, ihre Istwerte dieselbe zeitliche Freigabe haben und der
+ursprüngliche Fit-Stichtag spätestens auf dem aktuellen Berechnungsstichtag liegt.
+Auch bei gleicher Zeilenzahl löst eine inhaltliche Änderung einen Fit aus.
+Zusätzliche Messintervalle, die nur die Alignmentstatistik verändern, lassen
+den Fit wiederverwendbar. Die Qualitäts- und Historiengates gelten weiterhin.
+`training_quality.current_alignment` zeigt den aktuellen Abgleich.
+`training_quality.alignment` und `rejection_details` bilden gemeinsam den
+[Fit-Nachweis](ablehnungsdiagnose.md#3-snapshot-speicher-und-grenzen).
 
 ## Geschützte Historien beim Start
 

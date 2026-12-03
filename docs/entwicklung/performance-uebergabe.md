@@ -95,8 +95,10 @@ entfernt werden.
 **Bestätigt:** `join_training()` bereitet Messintervalle erneut auf, sortiert
 sie und baut Messindizes. Der Aufruf liegt vor dem Vergleich der Fit-Signatur.
 Eine Wiederverwendung des vorhandenen Lerners spart daher nicht den Join.
-Die Signatur berücksichtigt unter anderem Historienrevision, lokalen Tag,
+Die damals geprüfte Signatur berücksichtigte Historienrevision, lokalen Tag,
 serialisierte Schattentabelle, tatsächliche Samples und Alignmentdiagnose.
+Der aktuelle [Fit-Cache](../technik/forecast-resilience.md#optionales-residualmodell)
+verwendet die vollständigen Samples und berücksichtigt deren zeitliche Freigabe.
 
 **Prüfauftrag:** Stabile Messindizes und abgeschlossene Zielauswertungen gezielt
 wiederverwenden; Invalidierung und Speicherbudget vorher festlegen. Ein Cache

@@ -8,7 +8,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.adaptive_solar.coordinator import AdaptiveSolarCoordinator
 from custom_components.adaptive_solar.core.learning import ResidualLearner
-from custom_components.adaptive_solar.core.models import InverterConfig, SiteConfig, StringConfig
+from custom_components.adaptive_solar.core.models import InverterConfig, SiteConfig, StringConfig, TrainingSample
+from custom_components.adaptive_solar.core.rejection import detail_time
+from custom_components.adaptive_solar.core.replay import reconstruct_state, replay_forecast
 from custom_components.adaptive_solar.weather import OpenMeteoClient, UNITS, VARIABLES, WeatherError, parse_forecast
 
 NOW = datetime(2026, 6, 1, 10, tzinfo=UTC)
@@ -33,6 +35,17 @@ def client_for(config):
     session.get.return_value.__aenter__ = AsyncMock(return_value=response)
     session.get.return_value.__aexit__ = AsyncMock(return_value=False)
     return OpenMeteoClient(session, config), session
+
+
+def training_cell(start, end):
+    return {"issued_at": (start - timedelta(hours=1)).isoformat(),
+        "start": start.isoformat(), "end": end.isoformat(), "inverter_id": "i", "baseline_w": 2000,
+        "features": {"baseline_w": 2000, "sun_elevation_deg": 45}}
+
+
+def measurement(start, end, energy_kwh, *, observed_at=None):
+    return {"inverter_id": "i", "start": start.isoformat(), "end": end.isoformat(),
+            "observed_at": (observed_at or end).isoformat(), "energy_kwh": energy_kwh}
 
 
 async def test_fit_failure_preserves_physics_and_retries_atomically(hass, monkeypatch):
@@ -74,14 +87,19 @@ async def test_refit_failure_never_reuses_old_learner(hass, monkeypatch):
     provider = AsyncMock()
     provider.async_forecasts.return_value = (parse_forecast(payload(), "best_match", NOW),)
     coordinator = AdaptiveSolarCoordinator(hass, entry, config, provider)
+    coordinator._archive_result = Mock()
+    start, end = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    coordinator.archive = [training_cell(start, end)]
+    coordinator.intervals = [measurement(start, end, 1)]
     with freeze_time(NOW):
         await coordinator._async_update_data()
         previous = coordinator._learner
         previous.predict = Mock(side_effect=AssertionError("old learner must not be consulted"))
-        coordinator._history_revision += 1
+        coordinator.intervals = [measurement(start, end, 1.5)]
         monkeypatch.setattr(ResidualLearner, "fit", Mock(side_effect=ValueError("changed data rejected")))
         result = await coordinator._async_update_data()
         assert result.points and coordinator._learner is None
+        assert coordinator.resource_diagnostics["fit_count"] == 2
         previous.predict.assert_not_called()
     await coordinator.async_close()
 
@@ -180,11 +198,8 @@ async def test_fit_reuse_requires_same_joined_inputs_and_receipt_availability(ha
     coordinator = AdaptiveSolarCoordinator(hass, entry, config, provider)
     coordinator._archive_result = Mock()  # Keep history fixed to isolate as_of changes.
     start, end = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
-    coordinator.archive = [{"issued_at": (start - timedelta(hours=1)).isoformat(),
-        "start": start.isoformat(), "end": end.isoformat(), "inverter_id": "i", "baseline_w": 2000,
-        "features": {"baseline_w": 2000, "sun_elevation_deg": 45}}]
-    coordinator.intervals = [{"inverter_id": "i", "start": start.isoformat(), "end": end.isoformat(),
-        "observed_at": (NOW + timedelta(minutes=1)).isoformat(), "energy_kwh": 1}]
+    coordinator.archive = [training_cell(start, end)]
+    coordinator.intervals = [measurement(start, end, 1, observed_at=NOW + timedelta(minutes=1))]
     with freeze_time(NOW):
         await coordinator._async_update_data()
         first = coordinator._learner
@@ -202,6 +217,103 @@ async def test_fit_reuse_requires_same_joined_inputs_and_receipt_availability(ha
         assert coordinator.resource_diagnostics["fit_count"] == 2
         assert all(coordinator.resource_diagnostics[key] >= 0
                    for key in ("join_seconds", "fit_seconds", "forecast_seconds"))
+    await coordinator.async_close()
+
+
+async def test_zero_energy_measurements_reuse_fit_and_keep_original_replay_inputs(hass):
+    config = site()
+    entry = MockConfigEntry(domain="adaptive_solar", data={"site": config.to_dict()}, options={"archive_export": True})
+    entry.add_to_hass(hass)
+    client, _ = client_for(config)
+    coordinator = AdaptiveSolarCoordinator(hass, entry, config, client)
+    coordinator._archive_result = Mock()  # Isolate zero deltas from new forecast origins.
+    start, end = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    coordinator.archive = [training_cell(start, end)]
+    coordinator.intervals = [measurement(start, end, 1)]
+
+    with freeze_time(NOW, real_asyncio=True) as clock:
+        await coordinator._async_update_data()
+        first = coordinator._learner
+        assert first is not None
+        assert coordinator.resource_diagnostics["fit_count"] == 1
+        revision = coordinator._history_revision
+        previous = NOW
+        count = 0
+        hit_revisions = []
+        for cycle in range(1, 10):
+            cutoff = NOW + cycle * timedelta(minutes=5, seconds=32)
+            clock.move_to(cutoff)
+            for _ in range(5 + cycle % 2):
+                stop = previous + timedelta(seconds=55)
+                # Keep the original pieces visible to the alignment counters.
+                coordinator._append_interval({**measurement(previous, stop, 0), "boundary_reason": "setup"})
+                previous = stop
+                count += 1
+            assert previous <= cutoff
+            await coordinator._async_update_data()
+            quality = coordinator.learner_status["i"]["training_quality"]
+            assert coordinator._history_revision == revision + count
+            hit_revisions.append(coordinator._history_revision)
+            assert coordinator._learner is first
+            assert coordinator.resource_diagnostics["fit_count"] == 1
+            assert coordinator.resource_diagnostics["fit_reuse_count"] == cycle
+            assert coordinator.resource_diagnostics["fit_seconds"] == 0
+            assert quality["current_alignment"]["stored_measurement_intervals"] == 1 + count
+            assert quality["current_alignment"]["evaluated_at"] == detail_time(cutoff)
+            assert quality["alignment"]["stored_measurement_intervals"] == 1
+            assert quality["rejection_details"]["evaluated_at"] == detail_time(NOW)
+        assert coordinator.resource_diagnostics["last_fit_success_at"] == NOW.isoformat()
+
+        clock.move_to(cutoff + timedelta(seconds=1))
+        coordinator.intervals[0] = measurement(start, end, 1.25)
+        await coordinator._async_update_data()
+        assert coordinator._history_revision == revision + count
+        assert coordinator._learner is not first
+        assert coordinator.resource_diagnostics["fit_count"] == 2
+        assert coordinator.resource_diagnostics["fit_reuse_count"] == 9
+
+        coordinator.async_commit_setup()
+        events = (await coordinator.export.page())["page"]["events"]
+        issued = [event for event in events if event["kind"] == "forecast_issued"]
+        states = [reconstruct_state(event, events) for event in issued]
+        original, *hits, replacement = states
+        assert len(hits) == 9
+        assert original["fit_as_of"] == NOW.isoformat()
+        assert len(original["fit_samples"]) == len(replacement["fit_samples"]) == 1
+        assert original["fit_samples"][0]["actual_w"] == 1000
+        assert replacement["fit_samples"][0]["actual_w"] == 1250
+        assert original["training_snapshot"]["rows"]["i"]["total"] == 1
+        assert [hit["history_revision"] for hit in hits] == hit_revisions
+        for hit in hits:
+            for key in ("fit_as_of", "fit_samples", "training_snapshot"):
+                assert hit[key] == original[key]
+        assert replay_forecast(issued[-2], events)["baseline"]["accepted"]
+    await coordinator.async_close()
+
+
+async def test_fit_cache_checks_learner_cutoff_for_equal_joined_rows(hass, monkeypatch):
+    config = site()
+    entry = MockConfigEntry(domain="adaptive_solar", data={"site": config.to_dict()})
+    entry.add_to_hass(hass)
+    client, _ = client_for(config)
+    coordinator = AdaptiveSolarCoordinator(hass, entry, config, client)
+    coordinator._archive_result = Mock()
+    available = NOW + timedelta(minutes=1)
+    row = TrainingSample(NOW - timedelta(hours=3), NOW - timedelta(hours=2), NOW - timedelta(hours=1),
+                         available, "i", 2000, 1000, {"baseline_w": 2000})
+    # Bypass the join's availability filter to exercise the learner's own gate.
+    monkeypatch.setattr("custom_components.adaptive_solar.coordinator.join_training", Mock(return_value=[row]))
+    with freeze_time(NOW) as clock:
+        await coordinator._async_update_data()
+        assert coordinator._training_snapshot["rows"]["i"]["items"][0]["reasons"] == ["observation_not_yet_available"]
+        clock.move_to(available + timedelta(seconds=1))
+        await coordinator._async_update_data()
+        assert coordinator._training_snapshot["rows"]["i"]["items"][0]["reasons"] == ["invalid_feature_vector"]
+        assert coordinator.resource_diagnostics["fit_count"] == 2
+        clock.move_to(available)
+        await coordinator._async_update_data()
+        assert coordinator.resource_diagnostics["fit_count"] == 3
+        assert coordinator.resource_diagnostics["last_fit_success_at"] == available.isoformat()
     await coordinator.async_close()
 
 
