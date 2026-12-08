@@ -10,6 +10,8 @@ from freezegun import freeze_time
 import probatio
 from homeassistant import config_entries
 from homeassistant.components.energy.websocket_api import async_get_energy_platforms, ws_solar_forecast
+from homeassistant.helpers import issue_registry as ir
+from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.adaptive_solar.const import DOMAIN
@@ -24,6 +26,14 @@ async def test_core_declares_schema_library_and_native_flow_imports(hass, enable
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     assert result["step_id"] == "site"
     assert isinstance(result["data_schema"], probatio.Schema)
+
+
+async def test_component_setup_registers_actions_and_flags_yaml_configuration(hass, enable_custom_integrations):
+    assert await async_setup_component(hass, DOMAIN, {DOMAIN: {}})
+    issue = ir.async_get(hass).async_get_issue("homeassistant", f"config_entry_only_{DOMAIN}")
+    assert issue is not None
+    assert not hass.config_entries.async_entries(DOMAIN)
+    assert hass.services.has_service(DOMAIN, "get_reference_forecasts")
 
 
 async def test_core_discovers_and_dispatches_energy_without_manual_registration(hass, enable_custom_integrations):

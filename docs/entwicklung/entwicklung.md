@@ -157,6 +157,8 @@ Der Workflow [Marketplace validation](../../.github/workflows/marketplace.yml)
 führt die HACS-Action für Integrationen und `hassfest` aus. Beide Prüfungen laufen
 bei Pushes und Pull Requests und lassen sich manuell starten. Im Manifest stehen
 `domain` und `name` vor den übrigen alphabetisch sortierten Schlüsseln. Das
-öffentliche Repository braucht für eine Katalogeinreichung passende GitHub-Topics.
+öffentlich installierte Icon `custom_components/adaptive_solar/brand/icon.png`
+verwendet 256 × 256 Pixel. Das öffentliche Repository braucht für eine
+Katalogeinreichung passende GitHub-Topics.
 Nach grünen Prüfungen am öffentlichen Standardbranch folgt ein regulärer Release.
 [Offizielle Kataloganforderungen](https://contributors.home-assistant.io/marketplace/guides/catalog/#before-you-open-the-pull-request)

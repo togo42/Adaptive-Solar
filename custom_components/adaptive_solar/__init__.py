@@ -8,6 +8,18 @@ import logging
 _LOGGER = logging.getLogger(__name__)
 
 
+def _validate_yaml_config(config):
+    """Use HA's config-entry-only schema without importing HA in offline tools."""
+    from homeassistant.helpers.config_validation import config_entry_only_config_schema
+
+    from .const import DOMAIN
+
+    return config_entry_only_config_schema(DOMAIN)(config)
+
+
+CONFIG_SCHEMA = _validate_yaml_config
+
+
 async def async_setup(hass, config) -> bool:
     """Register integration actions for the lifetime of the HA component."""
     from homeassistant.helpers.importlib import async_import_module
@@ -21,9 +33,9 @@ async def async_setup_entry(hass, entry) -> bool:
     """Set up one site from a UI config entry."""
     from homeassistant.const import Platform
     from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
-    from homeassistant.requirements import RequirementsNotFound
     from homeassistant.helpers.aiohttp_client import async_get_clientsession
     from homeassistant.helpers.importlib import async_import_module
+    from homeassistant.requirements import RequirementsNotFound
 
     from .const import CONF_SITE
     from .core.models import SiteConfig
