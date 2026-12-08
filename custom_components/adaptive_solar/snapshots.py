@@ -6,7 +6,6 @@ from datetime import UTC, date, datetime, time, timedelta
 import hashlib
 import json
 import math
-from zoneinfo import ZoneInfo
 
 from .core.models import SiteConfig, utc_time
 
@@ -96,8 +95,8 @@ def validate_snapshot(day, snapshot, metadata, site: SiteConfig, *, strict_curve
     ids = {inv.id for inv in site.inverters}
     if not isinstance(caps, dict) or set(caps) != ids or not isinstance(energies, dict) or set(energies) != ids:
         raise ValueError("invalid snapshot stages")
-    start = datetime.combine(date.fromisoformat(day), time.min, ZoneInfo(site.timezone)).astimezone(UTC)
-    end = datetime.combine(date.fromisoformat(day) + timedelta(days=1), time.min, ZoneInfo(site.timezone)).astimezone(UTC)
+    start = datetime.combine(date.fromisoformat(day), time.min, site.zone).astimezone(UTC)
+    end = datetime.combine(date.fromisoformat(day) + timedelta(days=1), time.min, site.zone).astimezone(UTC)
     if utc_time(datetime.fromisoformat(snapshot["issued_at"])) > start:
         raise ValueError("snapshot issued after day start")
     for key, cap in caps.items():

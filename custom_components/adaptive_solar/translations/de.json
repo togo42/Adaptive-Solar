@@ -20,6 +20,17 @@
         },
         "description": "Nur private, nichtkommerzielle Nutzung der kostenlosen Open-Meteo-API. Bestehende Wechselrichter und Strings werden beim Bearbeiten nacheinander angezeigt.",
         "data_description": {
+          "latitude": "Breitengrad des Standorts für Open-Meteo.",
+          "longitude": "Längengrad des Standorts für Open-Meteo.",
+          "timezone": "Lokale Tagesgrenzen, zum Beispiel Europe/Berlin.",
+          "weather_models": "Wettermodelle für diesen Standort auswählen.",
+          "forecast_days": "Anzahl der Prognosetage einschließlich heute.",
+          "temperature_entity_id": "Frische Außentemperaturwerte verbessern die lokale Schätzung.",
+          "wind_entity_id": "Außenwind hilft bei der Schätzung der Modultemperatur.",
+          "irradiance_entity_id": "Einen unverschatteten horizontalen Sensor in W/m² oder kW/m² verwenden.",
+          "archive_export": "Privaten Originaldatenpuffer bei Bedarf aktivieren.",
+          "physics_substeps": "Für feinere Berechnung mehr Physik-Stützstellen je Intervall erproben.",
+          "power_nowcast_window_minutes": "Minuten jüngster Leistungsmesswerte für die Glättung der Kurzfristkorrektur.",
           "archive_source_report_profile": "Bei „Nachts sparsam“ werden gleichbleibende Nachtwerte seltener für die Diagnose gespeichert. Prognose, Messwerterfassung und Lernen bleiben unverändert. Wirkt nur bei aktiviertem Originalexport."
         }
       },
@@ -37,7 +48,19 @@
           "output_type": "Physische Ausgabemessgrenze",
           "measurement_valid_entity_id": "Messquelle gültig (optional: nur on erlaubt Messungen)"
         },
-        "description": "AC-Ausgang eines Wechselrichters. Beim Wechsel auf DC werden bisherige Sensorbindungen verworfen und im folgenden DC-Formular neu ausgewählt. Optionaler Gültigkeitseingang: Nur on erlaubt neue Originalmessberichte; off, unknown, unavailable oder fehlend sperren Messungen. Kein Abregelungssignal. Nach Wiederfreigabe sind neue Berichte nötig; Prognose des verfügbaren Potenzials bleibt bestehen."
+        "description": "AC-Ausgang eines Wechselrichters. Beim Wechsel auf DC werden bisherige Sensorbindungen verworfen und im folgenden DC-Formular neu ausgewählt. Optionaler Gültigkeitseingang: Nur on erlaubt neue Originalmessberichte; off, unknown, unavailable oder fehlend sperren Messungen. Kein Abregelungssignal. Nach Wiederfreigabe sind neue Berichte nötig; Prognose des verfügbaren Potenzials bleibt bestehen.",
+        "data_description": {
+          "id": "Kennung für die Zuordnung von Entitäten und Historie beibehalten.",
+          "max_ac_kw": "Maximale AC-Ausgangsleistung in kW laut Wechselrichter.",
+          "efficiency": "AC-Umwandlungswirkungsgrad als Anteil, zum Beispiel 0,96.",
+          "power_entity_id": "Leistungssensor an dieser Ausgangsstufe für Kurzfristkorrekturen.",
+          "energy_entity_id": "Kumulativer Energiezähler an dieser Ausgangsstufe für das Lernen.",
+          "curtailed_entity_id": "Ein aktives Signal schließt Messwerte aus Zeiten mit Abregelung aus.",
+          "add_another": "Nach den vorhandenen Einträgen einen weiteren hinzufügen.",
+          "remove": "Diesen Eintrag beim Speichern entfernen.",
+          "output_type": "Den physischen AC-Wechselrichterausgang oder DC-Reglerausgang wählen.",
+          "measurement_valid_entity_id": "Nur der Zustand „Ein“ erlaubt neue Messwerte."
+        }
       },
       "string": {
         "title": "PV-String",
@@ -58,6 +81,24 @@
           "faiman_u0": "Faiman u0 (W/m²/K)",
           "faiman_u1": "Faiman u1 (W/m²/K je m/s)",
           "wind_speed_factor": "Windfaktor zur Koeffizienten-Bezugshöhe"
+        },
+        "data_description": {
+          "id": "Kennung für die Zuordnung von Entitäten und Historie beibehalten.",
+          "inverter_id": "Ausgangsstufe, an die dieser String angeschlossen ist.",
+          "peak_kw": "Summe der Modul-Nennleistungen dieses Strings in kWp.",
+          "tilt_deg": "Modulneigung in Grad gegenüber der Horizontalen.",
+          "azimuth_deg": "Modulausrichtung in Grad im Uhrzeigersinn ab Norden.",
+          "loss_fraction": "Geschätzter Systemverlust als Anteil, zum Beispiel 0,14.",
+          "temperature_coefficient": "Anteilige Leistungsänderung je Grad. Prozentangabe im Datenblatt durch 100 teilen.",
+          "horizon": "Höhe des fernen Horizonts und Direktstrahl-Durchlass je Richtung eintragen.",
+          "add_another": "Nach den vorhandenen Einträgen einen weiteren hinzufügen.",
+          "remove": "Diesen Eintrag beim Speichern entfernen.",
+          "damping_morning": "Zusätzliche Randabsenkung am Morgen zwischen null und eins.",
+          "damping_evening": "Zusätzliche Randabsenkung am Abend zwischen null und eins.",
+          "iam_ashrae_b0": "Reflexionskoeffizient für Direktstrahlung. Null deaktiviert die Korrektur.",
+          "faiman_u0": "Wärmeverlustkoeffizient ohne Wind in W/m²/K.",
+          "faiman_u1": "Zusätzlicher Wärmeverlustkoeffizient je m/s Windgeschwindigkeit.",
+          "wind_speed_factor": "Gemessene Windgeschwindigkeit auf die Bezugshöhe der Temperaturrechnung umrechnen."
         }
       },
       "dc_inverter": {
@@ -74,6 +115,18 @@
           "add_another": "Weitere Ausgabestufe hinzufügen",
           "remove": "Diese Ausgabestufe entfernen",
           "measurement_valid_entity_id": "Messquelle gültig (optional: nur on erlaubt Messungen)"
+        },
+        "data_description": {
+          "id": "Kennung für die Zuordnung von Entitäten und Historie beibehalten.",
+          "output_type": "Den physischen AC-Wechselrichterausgang oder DC-Reglerausgang wählen.",
+          "max_output_kw": "Nominelle PV-Ausgangsgrenze des DC-Ladereglers in kW.",
+          "dc_loss_fraction": "Zusätzlicher Ladereglerverlust als Anteil.",
+          "power_entity_id": "Leistungssensor an dieser Ausgangsstufe für Kurzfristkorrekturen.",
+          "energy_entity_id": "Kumulativer Energiezähler an dieser Ausgangsstufe für das Lernen.",
+          "curtailed_entity_id": "Ein aktives Signal schließt Messwerte aus Zeiten mit Abregelung aus.",
+          "add_another": "Nach den vorhandenen Einträgen einen weiteren hinzufügen.",
+          "remove": "Diesen Eintrag beim Speichern entfernen.",
+          "measurement_valid_entity_id": "Nur der Zustand „Ein“ erlaubt neue Messwerte."
         }
       }
     },
@@ -83,7 +136,11 @@
       "at_least_one_inverter": "Mindestens eine Ausgabestufe ist erforderlich.",
       "invalid_string": "Stringdaten, Horizont oder Zuordnung ungültig. Jede Ausgabestufe benötigt mindestens einen String.",
       "invalid_weather_models": "Mindestens ein gültiges Wettermodell auswählen.",
-      "invalid_site": "Ungültige numerische Standorteinstellung."
+      "invalid_site": "Ungültige numerische Standorteinstellung.",
+      "cannot_connect": "Open-Meteo liefert für diese Einstellungen keine verwendbare Prognose. Verbindung und gewählte Modelle prüfen und erneut versuchen."
+    },
+    "abort": {
+      "already_configured": "Ein Adaptive-Solar-Eintrag verwendet bereits dieselbe Anlagenkonfiguration."
     }
   },
   "options": {
@@ -106,6 +163,17 @@
         },
         "description": "Nur private, nichtkommerzielle Nutzung der kostenlosen Open-Meteo-API. Bestehende Wechselrichter und Strings werden beim Bearbeiten nacheinander angezeigt.",
         "data_description": {
+          "latitude": "Breitengrad des Standorts für Open-Meteo.",
+          "longitude": "Längengrad des Standorts für Open-Meteo.",
+          "timezone": "Lokale Tagesgrenzen, zum Beispiel Europe/Berlin.",
+          "weather_models": "Wettermodelle für diesen Standort auswählen.",
+          "forecast_days": "Anzahl der Prognosetage einschließlich heute.",
+          "temperature_entity_id": "Frische Außentemperaturwerte verbessern die lokale Schätzung.",
+          "wind_entity_id": "Außenwind hilft bei der Schätzung der Modultemperatur.",
+          "irradiance_entity_id": "Einen unverschatteten horizontalen Sensor in W/m² oder kW/m² verwenden.",
+          "archive_export": "Privaten Originaldatenpuffer bei Bedarf aktivieren.",
+          "physics_substeps": "Für feinere Berechnung mehr Physik-Stützstellen je Intervall erproben.",
+          "power_nowcast_window_minutes": "Minuten jüngster Leistungsmesswerte für die Glättung der Kurzfristkorrektur.",
           "archive_source_report_profile": "Bei „Nachts sparsam“ werden gleichbleibende Nachtwerte seltener für die Diagnose gespeichert. Prognose, Messwerterfassung und Lernen bleiben unverändert. Wirkt nur bei aktiviertem Originalexport."
         }
       },
@@ -123,7 +191,19 @@
           "output_type": "Physische Ausgabemessgrenze",
           "measurement_valid_entity_id": "Messquelle gültig (optional: nur on erlaubt Messungen)"
         },
-        "description": "AC-Ausgang eines Wechselrichters. Beim Wechsel auf DC werden bisherige Sensorbindungen verworfen und im folgenden DC-Formular neu ausgewählt. Optionaler Gültigkeitseingang: Nur on erlaubt neue Originalmessberichte; off, unknown, unavailable oder fehlend sperren Messungen. Kein Abregelungssignal. Nach Wiederfreigabe sind neue Berichte nötig; Prognose des verfügbaren Potenzials bleibt bestehen."
+        "description": "AC-Ausgang eines Wechselrichters. Beim Wechsel auf DC werden bisherige Sensorbindungen verworfen und im folgenden DC-Formular neu ausgewählt. Optionaler Gültigkeitseingang: Nur on erlaubt neue Originalmessberichte; off, unknown, unavailable oder fehlend sperren Messungen. Kein Abregelungssignal. Nach Wiederfreigabe sind neue Berichte nötig; Prognose des verfügbaren Potenzials bleibt bestehen.",
+        "data_description": {
+          "id": "Kennung für die Zuordnung von Entitäten und Historie beibehalten.",
+          "max_ac_kw": "Maximale AC-Ausgangsleistung in kW laut Wechselrichter.",
+          "efficiency": "AC-Umwandlungswirkungsgrad als Anteil, zum Beispiel 0,96.",
+          "power_entity_id": "Leistungssensor an dieser Ausgangsstufe für Kurzfristkorrekturen.",
+          "energy_entity_id": "Kumulativer Energiezähler an dieser Ausgangsstufe für das Lernen.",
+          "curtailed_entity_id": "Ein aktives Signal schließt Messwerte aus Zeiten mit Abregelung aus.",
+          "add_another": "Nach den vorhandenen Einträgen einen weiteren hinzufügen.",
+          "remove": "Diesen Eintrag beim Speichern entfernen.",
+          "output_type": "Den physischen AC-Wechselrichterausgang oder DC-Reglerausgang wählen.",
+          "measurement_valid_entity_id": "Nur der Zustand „Ein“ erlaubt neue Messwerte."
+        }
       },
       "string": {
         "title": "PV-String",
@@ -144,6 +224,24 @@
           "faiman_u0": "Faiman u0 (W/m²/K)",
           "faiman_u1": "Faiman u1 (W/m²/K je m/s)",
           "wind_speed_factor": "Windfaktor zur Koeffizienten-Bezugshöhe"
+        },
+        "data_description": {
+          "id": "Kennung für die Zuordnung von Entitäten und Historie beibehalten.",
+          "inverter_id": "Ausgangsstufe, an die dieser String angeschlossen ist.",
+          "peak_kw": "Summe der Modul-Nennleistungen dieses Strings in kWp.",
+          "tilt_deg": "Modulneigung in Grad gegenüber der Horizontalen.",
+          "azimuth_deg": "Modulausrichtung in Grad im Uhrzeigersinn ab Norden.",
+          "loss_fraction": "Geschätzter Systemverlust als Anteil, zum Beispiel 0,14.",
+          "temperature_coefficient": "Anteilige Leistungsänderung je Grad. Prozentangabe im Datenblatt durch 100 teilen.",
+          "horizon": "Höhe des fernen Horizonts und Direktstrahl-Durchlass je Richtung eintragen.",
+          "add_another": "Nach den vorhandenen Einträgen einen weiteren hinzufügen.",
+          "remove": "Diesen Eintrag beim Speichern entfernen.",
+          "damping_morning": "Zusätzliche Randabsenkung am Morgen zwischen null und eins.",
+          "damping_evening": "Zusätzliche Randabsenkung am Abend zwischen null und eins.",
+          "iam_ashrae_b0": "Reflexionskoeffizient für Direktstrahlung. Null deaktiviert die Korrektur.",
+          "faiman_u0": "Wärmeverlustkoeffizient ohne Wind in W/m²/K.",
+          "faiman_u1": "Zusätzlicher Wärmeverlustkoeffizient je m/s Windgeschwindigkeit.",
+          "wind_speed_factor": "Gemessene Windgeschwindigkeit auf die Bezugshöhe der Temperaturrechnung umrechnen."
         }
       },
       "dc_inverter": {
@@ -160,6 +258,18 @@
           "add_another": "Weitere Ausgabestufe hinzufügen",
           "remove": "Diese Ausgabestufe entfernen",
           "measurement_valid_entity_id": "Messquelle gültig (optional: nur on erlaubt Messungen)"
+        },
+        "data_description": {
+          "id": "Kennung für die Zuordnung von Entitäten und Historie beibehalten.",
+          "output_type": "Den physischen AC-Wechselrichterausgang oder DC-Reglerausgang wählen.",
+          "max_output_kw": "Nominelle PV-Ausgangsgrenze des DC-Ladereglers in kW.",
+          "dc_loss_fraction": "Zusätzlicher Ladereglerverlust als Anteil.",
+          "power_entity_id": "Leistungssensor an dieser Ausgangsstufe für Kurzfristkorrekturen.",
+          "energy_entity_id": "Kumulativer Energiezähler an dieser Ausgangsstufe für das Lernen.",
+          "curtailed_entity_id": "Ein aktives Signal schließt Messwerte aus Zeiten mit Abregelung aus.",
+          "add_another": "Nach den vorhandenen Einträgen einen weiteren hinzufügen.",
+          "remove": "Diesen Eintrag beim Speichern entfernen.",
+          "measurement_valid_entity_id": "Nur der Zustand „Ein“ erlaubt neue Messwerte."
         }
       }
     },
@@ -169,7 +279,11 @@
       "at_least_one_inverter": "Mindestens eine Ausgabestufe ist erforderlich.",
       "invalid_string": "Stringdaten, Horizont oder Zuordnung ungültig. Jede Ausgabestufe benötigt mindestens einen String.",
       "invalid_weather_models": "Mindestens ein gültiges Wettermodell auswählen.",
-      "invalid_site": "Ungültige numerische Standorteinstellung."
+      "invalid_site": "Ungültige numerische Standorteinstellung.",
+      "cannot_connect": "Open-Meteo liefert für diese Einstellungen keine verwendbare Prognose. Verbindung und gewählte Modelle prüfen und erneut versuchen."
+    },
+    "abort": {
+      "already_configured": "Ein Adaptive-Solar-Eintrag verwendet bereits dieselbe Anlagenkonfiguration."
     }
   },
   "entity": {

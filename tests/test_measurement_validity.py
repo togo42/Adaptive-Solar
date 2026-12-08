@@ -210,7 +210,9 @@ async def test_native_flow_and_options_preserve_then_clear_validity_binding(hass
     selector = next(v for k, v in result["data_schema"].schema.items() if k.schema == "measurement_valid_entity_id")
     assert selector.config["filter"] == [{"domain": ["binary_sensor"]}]
     result = await hass.config_entries.flow.async_configure(result["flow_id"], stage)
-    with patch("custom_components.adaptive_solar.async_setup_entry", new=AsyncMock(return_value=True)):
+    with patch("custom_components.adaptive_solar.async_setup_entry", new=AsyncMock(return_value=True)), patch(
+        "custom_components.adaptive_solar.weather.OpenMeteoClient.async_forecasts", new=AsyncMock(return_value=(object(),))
+    ):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], STRING)
         await hass.async_block_till_done()
     assert result["type"] == FlowResultType.CREATE_ENTRY

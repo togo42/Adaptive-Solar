@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from functools import cached_property
 from datetime import datetime, timezone as dt_timezone
 from math import isfinite
 from numbers import Real
@@ -213,7 +214,7 @@ class SiteConfig:
     def __post_init__(self):
         _number_fields(self, (("latitude", -90, 90), ("longitude", -180, 180)))
         try:
-            ZoneInfo(self.timezone)
+            _ = self.zone
         except (ZoneInfoNotFoundError, TypeError, ValueError) as err:
             raise ValueError("unknown site timezone") from err
         for name, cls in (("strings", StringConfig), ("inverters", InverterConfig)):
@@ -249,6 +250,11 @@ class SiteConfig:
         _optional_entity(self.temperature_entity_id)
         _optional_entity(self.wind_entity_id)
         _optional_entity(self.irradiance_entity_id)
+
+    @cached_property
+    def zone(self) -> ZoneInfo:
+        """Retain the validated zone without including it in persisted configurations."""
+        return ZoneInfo(self.timezone)
 
     @classmethod
     def from_dict(cls, data: dict) -> SiteConfig:

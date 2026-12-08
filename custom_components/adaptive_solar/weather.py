@@ -15,7 +15,6 @@ from datetime import UTC, datetime, timedelta
 import math
 from uuid import uuid4
 from typing import Any
-from zoneinfo import ZoneInfo
 
 import aiohttp
 
@@ -264,7 +263,7 @@ class OpenMeteoClient:
 
     def _cache_diagnostics(self, model, forecast, now, state):
         """Bounded horizon/day coverage from original supported cells, including DST."""
-        zone = ZoneInfo(self.config.timezone)
+        zone = self.config.zone
         days = {}
         for offset in range(self.config.forecast_days):
             day = now.astimezone(zone).date() + timedelta(days=offset)

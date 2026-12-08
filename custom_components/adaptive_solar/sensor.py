@@ -94,9 +94,9 @@ def _sync_registry(hass, entry, entities, keys):
             devices.async_remove_device(device.id)
 
 
-def day_bounds(now: datetime, timezone: str, offset: int) -> tuple[datetime, datetime]:
+def day_bounds(now: datetime, timezone: str | ZoneInfo, offset: int) -> tuple[datetime, datetime]:
     """Return real local midnights, including 23/25-hour DST days."""
-    zone = ZoneInfo(timezone)
+    zone = ZoneInfo(timezone) if isinstance(timezone, str) else timezone
     day = now.astimezone(zone).date() + timedelta(days=offset)
     return datetime.combine(day, time.min, zone).astimezone(UTC), datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(UTC)
 
@@ -256,7 +256,7 @@ class AdaptiveSolarSensor(CoordinatorEntity, SensorEntity):
         remaining model may still supply complete output. Model application
         independently describes the explicitly labelled published horizon.
         """
-        _, end = day_bounds(now, self.coordinator.site.timezone, 0)
+        _, end = day_bounds(now, self.coordinator.site.zone, 0)
         coverage = "complete" if self._covered(now, end) is not None else "partial"
         curtailment = self._curtailment_status()
         if curtailment == "active":
@@ -297,12 +297,12 @@ class AdaptiveSolarSensor(CoordinatorEntity, SensorEntity):
                 return result.power_at(now, self.inverter_id)
             values = [result.power_at(now, inv.id) for inv in self.coordinator.site.inverters]
             return sum(values) if all(value is not None for value in values) else None
-        start, end = day_bounds(now, self.coordinator.site.timezone, self.day if self.kind == "day" else 0)
+        start, end = day_bounds(now, self.coordinator.site.zone, self.day if self.kind == "day" else 0)
         if self.kind == "remaining":
             start = now
         if self.kind == "day" and self.day == 0:
             # A separate complete-day snapshot is frozen before local midnight.
-            day = start.astimezone(ZoneInfo(self.coordinator.site.timezone)).date().isoformat()
+            day = start.astimezone(self.coordinator.site.zone).date().isoformat()
             snapshot = self.coordinator.daily_snapshots.get(day)
             if snapshot is None:
                 return None
@@ -325,9 +325,9 @@ class AdaptiveSolarSensor(CoordinatorEntity, SensorEntity):
                  "power_nowcast_control": "blocked" if curtailment in ("active", "unknown") else "not_blocked",
                  **self._measurement_metadata()}
         if self.kind == "day" and self.day == 0:
-            start, _ = day_bounds(datetime.now(UTC), self.coordinator.site.timezone, 0)
+            start, _ = day_bounds(datetime.now(UTC), self.coordinator.site.zone, 0)
             attrs["forecast_cutoff"] = start.isoformat()
-            day = start.astimezone(ZoneInfo(self.coordinator.site.timezone)).date().isoformat()
+            day = start.astimezone(self.coordinator.site.zone).date().isoformat()
             snapshot = self.coordinator.daily_snapshots.get(day)
             attrs["issued_at"] = snapshot["issued_at"] if snapshot else None
             ids = [self.inverter_id] if self.inverter_id is not None else [inv.id for inv in self.coordinator.site.inverters]
@@ -342,7 +342,7 @@ class AdaptiveSolarSensor(CoordinatorEntity, SensorEntity):
         if self.kind == "quality":
             now = datetime.now(UTC)
             weather_diagnostics = getattr(self.coordinator.client, "diagnostics", {})
-            _, end = day_bounds(now, self.coordinator.site.timezone, 0)
+            _, end = day_bounds(now, self.coordinator.site.zone, 0)
             attrs.update({"coverage": self._quality(now)[1],
                           "coverage_scope": "remaining_local_day", "coverage_start": now.isoformat(),
                           "coverage_end": end.isoformat(), "learning_horizon": self._learning_horizon(),

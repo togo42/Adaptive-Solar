@@ -10,6 +10,7 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime, timezone
 import math
+import sqlite3
 
 import probatio as vol
 from homeassistant.components.energy.websocket_api import async_get_energy_platforms
@@ -17,7 +18,7 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import SupportsResponse, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.service import async_register_admin_service
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 from .const import DOMAIN
 
@@ -40,7 +41,6 @@ _EXPORT_SCHEMA = vol.Schema({
     vol.Optional("max_bytes", default=2 * 1024 * 1024): vol.All(_strict_int, vol.Range(min=1024, max=4 * 1024 * 1024)),
 })
 _ALLOWED = {"helios_forecast", "open_meteo_solar_forecast"}
-_OWNERS = f"{DOMAIN}_reference_service_owners"
 PROVIDER_TIMEOUT = 5.0
 _SCHEMA = vol.Schema({vol.Required("config_entry_ids"): vol.All(cv.ensure_list, [cv.string], vol.Length(min=1, max=16))})
 _RESTORE_SCHEMA = vol.Schema({vol.Required("config_entry_id"): cv.string,
@@ -118,60 +118,54 @@ async def _read_references(hass, call):
 
 
 @callback
-def async_register_reference_service(hass, owner_entry_id):
-    """Register once; count only entries whose setup completed successfully."""
-    owners = hass.data.setdefault(_OWNERS, set())
-    owners.add(owner_entry_id)
-    if not hass.services.has_service(DOMAIN, EXPORT_SERVICE):
-        async def export_handler(call):
-            entry = hass.config_entries.async_get_entry(call.data["config_entry_id"])
-            if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
-                raise ServiceValidationError("Select a loaded Adaptive Solar entry")
-            cursor = call.data.get("cursor")
-            generation = call.data.get("generation")
-            if generation is not None:
-                if cursor is None:
-                    cursor = f"{generation}:0"
-                elif not cursor.startswith(f"{generation}:"):
-                    raise ServiceValidationError("Cursor and generation disagree")
-            try:
-                return await entry.runtime_data.export.page(cursor, call.data["limit"], call.data["max_bytes"])
-            except ValueError as err:
-                raise ServiceValidationError("Invalid archive export cursor or page request") from err
+def async_setup_services(hass):
+    """Register actions once per integration, with targets checked at call time."""
 
-        async_register_admin_service(hass, DOMAIN, EXPORT_SERVICE, export_handler,
-                                     schema=_EXPORT_SCHEMA, supports_response=SupportsResponse.ONLY)
-    if not hass.services.has_service(DOMAIN, RESTORE_SERVICE):
-        async def restore_handler(call):
-            from .core.models import SiteConfig
+    def loaded_entry(call):
+        entry = hass.config_entries.async_get_entry(call.data["config_entry_id"])
+        if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
+            raise ServiceValidationError("Select a loaded Adaptive Solar entry")
+        return entry
 
-            entry = hass.config_entries.async_get_entry(call.data["config_entry_id"])
-            if entry is None or entry.domain != DOMAIN or entry.state is not ConfigEntryState.LOADED:
-                raise ServiceValidationError("Select a loaded Adaptive Solar entry")
-            try:
-                await entry.runtime_data.async_restore_day_start(call.data["day"], call.data["snapshot"],
-                                                                SiteConfig.from_dict(call.data["source_site"]))
-            except (KeyError, TypeError, ValueError, OverflowError) as err:
-                raise ServiceValidationError("Invalid or incompatible original day-start forecast") from err
+    async def export_handler(call):
+        entry = loaded_entry(call)
+        cursor = call.data.get("cursor")
+        generation = call.data.get("generation")
+        if generation is not None:
+            if cursor is None:
+                cursor = f"{generation}:0"
+            elif not cursor.startswith(f"{generation}:"):
+                raise ServiceValidationError("Cursor and generation disagree")
+        try:
+            return await entry.runtime_data.export.page(cursor, call.data["limit"], call.data["max_bytes"])
+        except ValueError as err:
+            raise ServiceValidationError("Invalid archive export cursor or page request") from err
+        except (OSError, sqlite3.Error) as err:
+            raise HomeAssistantError("Unable to read the Adaptive Solar archive") from err
 
-        async_register_admin_service(hass, DOMAIN, RESTORE_SERVICE, restore_handler, schema=_RESTORE_SCHEMA)
-    if hass.services.has_service(DOMAIN, SERVICE):
-        return
+    async def restore_handler(call):
+        from .core.models import SiteConfig
 
-    async def handler(call):
+        entry = loaded_entry(call)
+        coordinator = entry.runtime_data
+        try:
+            source = await hass.async_add_executor_job(SiteConfig.from_dict, call.data["source_site"])
+        except (KeyError, TypeError, ValueError, OverflowError) as err:
+            raise ServiceValidationError("Invalid original site configuration") from err
+        current = loaded_entry(call)
+        if current is not entry or current.runtime_data is not coordinator:
+            raise ServiceValidationError("Adaptive Solar entry changed during the restore request")
+        try:
+            await coordinator.async_restore_day_start(call.data["day"], call.data["snapshot"], source)
+        except (KeyError, TypeError, ValueError, OverflowError) as err:
+            raise ServiceValidationError("Invalid or incompatible original day-start forecast") from err
+        except (OSError, HomeAssistantError) as err:
+            raise HomeAssistantError("Unable to save the Adaptive Solar day-start forecast") from err
+
+    async def reference_handler(call):
         return await _read_references(hass, call)
 
-    hass.services.async_register(DOMAIN, SERVICE, handler, schema=_SCHEMA, supports_response=SupportsResponse.ONLY)
-
-
-@callback
-def async_unregister_reference_service(hass, owner_entry_id):
-    """The last successfully unloaded Adaptive entry releases the service."""
-    owners = hass.data.get(_OWNERS, set())
-    owners.discard(owner_entry_id)
-    if owners:
-        return
-    for name in (SERVICE, RESTORE_SERVICE, EXPORT_SERVICE):
-        if hass.services.has_service(DOMAIN, name):
-            hass.services.async_remove(DOMAIN, name)
-    hass.data.pop(_OWNERS, None)
+    async_register_admin_service(hass, DOMAIN, EXPORT_SERVICE, export_handler,
+                                 schema=_EXPORT_SCHEMA, supports_response=SupportsResponse.ONLY)
+    async_register_admin_service(hass, DOMAIN, RESTORE_SERVICE, restore_handler, schema=_RESTORE_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE, reference_handler, schema=_SCHEMA, supports_response=SupportsResponse.ONLY)

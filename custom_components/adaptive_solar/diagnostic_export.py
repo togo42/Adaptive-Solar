@@ -2,7 +2,6 @@
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 import math
-from zoneinfo import ZoneInfo
 
 from .core.models import utc_time
 
@@ -31,7 +30,7 @@ def calculate_night_plan(site, now):
     import pandas as pd
     import pvlib
 
-    zone = ZoneInfo(site.timezone)
+    zone = site.zone
     day = utc_time(now).astimezone(zone).date()
     dates = [day + timedelta(days=offset) for offset in (-1, 0, 1)]
     times = pd.DatetimeIndex([datetime.combine(date, time(12), zone) for date in dates])

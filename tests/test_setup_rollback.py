@@ -1,4 +1,4 @@
-"""Real HA rollback removes platforms, owners and meter listeners before retry."""
+"""Real HA rollback removes platforms and meter listeners before retry."""
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -31,7 +31,7 @@ def service_state(hass):
             (services.SERVICE, services.RESTORE_SERVICE, services.EXPORT_SERVICE)]
 
 
-@pytest.mark.parametrize("failure", ["refresh", "forward", "registration", "listener", "commit", "registration_close"])
+@pytest.mark.parametrize("failure", ["refresh", "forward", "tracking", "listener", "commit", "tracking_close"])
 async def test_failed_native_setup_rolls_back_before_successful_reload(hass, enable_custom_integrations, failure, caplog):
     config = SiteConfig(52, 13, "UTC", (StringConfig("s", "i", 5, 30, 180),),
                         (InverterConfig("i", 5, energy_entity_id="sensor.rollback_energy"),))
@@ -45,13 +45,14 @@ async def test_failed_native_setup_rolls_back_before_successful_reload(hass, ena
     original_refresh = AdaptiveSolarCoordinator.async_config_entry_first_refresh
     original_commit = AdaptiveSolarCoordinator.async_commit_setup
     original_forward = hass.config_entries.async_forward_entry_setups
-    original_register = services.async_register_reference_service
     original_on_unload = type(entry).async_on_unload
 
     def start(coordinator):
         original_start(coordinator)
-        if first and failure == "registration_close":
+        if first and failure == "tracking_close":
             coordinator.export.close = AsyncMock(side_effect=RuntimeError("secondary close failure"))
+        if first and failure in {"tracking", "tracking_close"}:
+            raise RuntimeError("primary setup failure")
 
     async def refresh(coordinator):
         coordinators.append(coordinator)
@@ -62,11 +63,6 @@ async def test_failed_native_setup_rolls_back_before_successful_reload(hass, ena
     async def forward(*args):
         await original_forward(*args)
         if first and failure == "forward":
-            raise RuntimeError("primary setup failure")
-
-    def register(*args):
-        original_register(*args)
-        if first and failure in {"registration", "registration_close"}:
             raise RuntimeError("primary setup failure")
 
     def on_unload(instance, callback):
@@ -84,8 +80,7 @@ async def test_failed_native_setup_rolls_back_before_successful_reload(hass, ena
         AdaptiveSolarCoordinator, "async_start_tracking", start), patch.object(
         AdaptiveSolarCoordinator, "async_config_entry_first_refresh", refresh), patch.object(
         AdaptiveSolarCoordinator, "async_commit_setup", commit), patch.object(
-        hass.config_entries, "async_forward_entry_setups", forward), patch.object(
-        services, "async_register_reference_service", register), patch.object(type(entry), "async_on_unload", on_unload):
+        hass.config_entries, "async_forward_entry_setups", forward), patch.object(type(entry), "async_on_unload", on_unload):
         assert not await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
         assert entry.state is ConfigEntryState.SETUP_ERROR
@@ -98,8 +93,8 @@ async def test_failed_native_setup_rolls_back_before_successful_reload(hass, ena
         assert all(state.state == "unavailable" and state.attributes.get("restored")
                    for state in hass.states.async_all("sensor"))
         assert meter_listener_counts(hass) == [0, 0]
-        assert not any(service_state(hass))
-        assert not entry.update_listeners and not hass.data.get(services._OWNERS)
+        assert all(service_state(hass))
+        assert not entry.update_listeners
         failed = coordinators[0]
         assert not failed._listeners
         assert failed._closing and not failed._persistence_active and not failed._comparison_persistence_active
@@ -119,7 +114,7 @@ async def test_failed_native_setup_rolls_back_before_successful_reload(hass, ena
         await hass.async_block_till_done()
         assert not async_get_platforms(hass, DOMAIN)
         assert meter_listener_counts(hass) == [0, 0]
-        assert not any(service_state(hass))
+        assert all(service_state(hass))
 
 
 async def test_coordinator_close_finishes_cleanup_and_persistence_after_export_failure(hass):
@@ -139,7 +134,7 @@ async def test_coordinator_close_finishes_cleanup_and_persistence_after_export_f
     assert Path(coordinator._store.path).is_file()
 
 
-async def test_native_unload_releases_services_even_when_coordinator_close_fails(hass, enable_custom_integrations):
+async def test_native_unload_keeps_actions_even_when_coordinator_close_fails(hass, enable_custom_integrations):
     config = SiteConfig(52, 13, "UTC", (StringConfig("s", "i", 5, 30, 180),), (InverterConfig("i", 5),))
     entry = MockConfigEntry(domain=DOMAIN, data={"site": config.to_dict()})
     entry.add_to_hass(hass)
@@ -153,5 +148,5 @@ async def test_native_unload_releases_services_even_when_coordinator_close_fails
         assert not await hass.config_entries.async_unload(entry.entry_id)
         await hass.async_block_till_done()
         assert not async_get_platforms(hass, DOMAIN)
-        assert not any(service_state(hass)) and not hass.data.get(services._OWNERS)
+        assert all(service_state(hass))
         assert coordinator._closing

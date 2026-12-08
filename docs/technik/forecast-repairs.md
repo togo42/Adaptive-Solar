@@ -96,6 +96,9 @@ ein zusammengehöriges Archiv prüfen. Die Aktion prüft Struktur, Zahlen,
 ursprüngliche Tagesgrenzen und gemeinsame Anlagenidentität; sie kann die vom
 Administrator erklärte Archivherkunft nicht unabhängig zertifizieren. Die
 Provenienz nennt deshalb ausdrücklich `source=operator_restore`.
+Im Entwicklungsstand nach 0.2.24 meldet die Aktion ungültige Eingaben und ein
+während der Prüfung neu geladenes Ziel als Eingabefehler. Bei einem Speicherfehler
+meldet sie, dass die Tagesstartprognose nicht gespeichert werden konnte.
 
 Die Aktion überschreibt keinen vorhandenen Tag, akzeptiert keine Zukunftswerte,
 keine Konfigurationsfremden und keine nach Tagesbeginn ausgegebenen Prognosen.

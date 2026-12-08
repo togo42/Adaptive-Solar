@@ -1,21 +1,26 @@
 """Native UI setup and a complete edit flow for site, inverters and strings."""
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 import json
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import probatio as vol
 
 from homeassistant import config_entries
 from homeassistant.core import callback
 from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.importlib import async_import_module
+from homeassistant.util import dt as dt_util
 
 from .const import CONF_SITE, DOMAIN, NAME
 from .archive_export import CONF_ARCHIVE_EXPORT
 from .diagnostic_export import CONF_SOURCE_REPORT_PROFILE, FULL, PROFILES
 from .core.models import MAX_FORECAST_DAYS, HorizonPoint, InverterConfig, SiteConfig, StringConfig
 
+WEATHER_CHECK_TIMEOUT = 25
+WEATHER_SETTINGS = ("latitude", "longitude", "timezone", "weather_models", "forecast_days")
 MODELS = ["best_match", "icon_seamless", "icon_global", "icon_eu", "icon_d2", "ecmwf_ifs025", "gfs_seamless"]
 
 
@@ -60,9 +65,12 @@ class _Editor:
     async def async_step_site(self, user_input=None):
         errors = {}
         if user_input is not None:
+            timezone_name = user_input.get("timezone")
             try:
-                ZoneInfo(user_input.get("timezone"))
-            except (ZoneInfoNotFoundError, TypeError, ValueError):
+                zone = await dt_util.async_get_time_zone(timezone_name) if isinstance(timezone_name, str) else None
+            except ValueError:
+                zone = None
+            if zone is None:
                 errors["timezone"] = "invalid_timezone"
             models = user_input.get("weather_models")
             if (not isinstance(models, (list, tuple)) or not models
@@ -85,6 +93,8 @@ class _Editor:
             except (KeyError, TypeError, ValueError, OverflowError):
                 errors["base"] = "invalid_site"
             if not errors:
+                # Keep the resolved zone alive until this flow has built its SiteConfig.
+                self._zone = zone
                 # Validate before mutating an in-progress options edit.
                 self._archive_export = values.pop(CONF_ARCHIVE_EXPORT, getattr(self, "_archive_export", False))
                 self._source_report_profile = values.pop(CONF_SOURCE_REPORT_PROFILE, getattr(self, "_source_report_profile", FULL))
@@ -218,12 +228,16 @@ class _Editor:
                 if self._pending_strings or user_input.get("add_another"):
                     return await self.async_step_string()
                 try:
-                    return self._finish()
+                    result = await self._async_finish()
                 except ValueError:
-                    if not user_input.get("remove"):
-                        self._site["strings"].pop()
-                    self._edit_string = values
-                    raise
+                    result = None
+                    errors["base"] = "invalid_string"
+                if result is not None:
+                    return result
+                if not user_input.get("remove"):
+                    self._site["strings"].pop()
+                self._edit_string = values
+                errors.setdefault("base", "cannot_connect")
             except (TypeError, ValueError, KeyError):
                 errors["base"] = "invalid_string"
         current = self._edit_string or {}
@@ -255,6 +269,31 @@ class _Editor:
         field(schema, "remove", False, selector.BooleanSelector())
         return self.async_show_form(step_id="string", data_schema=vol.Schema(schema), errors=errors)
 
+    def _has_duplicate(self, site: SiteConfig, exclude_entry_id=None) -> bool:
+        for entry in self.hass.config_entries.async_entries(DOMAIN, include_ignore=False):
+            if entry.entry_id == exclude_entry_id:
+                continue
+            stored = entry.options.get(CONF_SITE, entry.data.get(CONF_SITE))
+            # Equal geography also guarantees that the submitted zone is already loaded.
+            if not isinstance(stored, dict) or any(stored.get(key) != getattr(site, key)
+                                                  for key in ("latitude", "longitude", "timezone")):
+                continue
+            try:
+                if SiteConfig.from_dict(stored) == site:
+                    return True
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+        return False
+
+    async def _async_weather_available(self, site: SiteConfig) -> bool:
+        weather = await async_import_module(self.hass, f"{__package__}.weather")
+        client = weather.OpenMeteoClient(async_get_clientsession(self.hass), site)
+        try:
+            async with asyncio.timeout(WEATHER_CHECK_TIMEOUT):
+                return bool(await client.async_forecasts(dt_util.utcnow()))
+        except (weather.WeatherError, TimeoutError):
+            return False
+
 
 class AdaptiveSolarConfigFlow(_Editor, config_entries.ConfigFlow, domain=DOMAIN):
     """Create a site without a YAML or JSON configuration file."""
@@ -265,14 +304,20 @@ class AdaptiveSolarConfigFlow(_Editor, config_entries.ConfigFlow, domain=DOMAIN)
         self._initialize()
         return await self.async_step_site(user_input)
 
-    def _finish(self):
+    async def _async_finish(self):
         site = SiteConfig.from_dict(self._site)
-        data = {CONF_SITE: site.to_dict()}
-        if getattr(self, "_archive_export", False):
-            data[CONF_ARCHIVE_EXPORT] = True
-        if getattr(self, "_source_report_profile", FULL) != FULL:
-            data[CONF_SOURCE_REPORT_PROFILE] = self._source_report_profile
-        return self.async_create_entry(title=NAME, data=data)
+        if self._has_duplicate(site):
+            return self.async_abort(reason="already_configured")
+        if not await self._async_weather_available(site):
+            return None
+        if self._has_duplicate(site):
+            return self.async_abort(reason="already_configured")
+        options = {}
+        if self._archive_export:
+            options[CONF_ARCHIVE_EXPORT] = True
+        if self._source_report_profile != FULL:
+            options[CONF_SOURCE_REPORT_PROFILE] = self._source_report_profile
+        return self.async_create_entry(title=NAME, data={CONF_SITE: site.to_dict()}, options=options)
 
     @staticmethod
     @callback
@@ -290,8 +335,19 @@ class AdaptiveSolarOptionsFlow(_Editor, config_entries.OptionsFlow):
         self._initialize(self.config_entry.options.get(CONF_SITE, self.config_entry.data[CONF_SITE]))
         return await self.async_step_site(user_input)
 
-    def _finish(self):
+    async def _async_finish(self):
         site = SiteConfig.from_dict(self._site)
+        try:
+            raw_site = self.config_entry.options.get(CONF_SITE, self.config_entry.data.get(CONF_SITE))
+            previous = await self.hass.async_add_executor_job(SiteConfig.from_dict, raw_site)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            # A user must be able to repair invalid stored settings in the editor.
+            previous = None
+        if previous is None or any(getattr(site, key) != getattr(previous, key) for key in WEATHER_SETTINGS):
+            if not await self._async_weather_available(site):
+                return None
+        if site != previous and self._has_duplicate(site, self.config_entry.entry_id):
+            return self.async_abort(reason="already_configured")
         data = {CONF_SITE: site.to_dict()}
         if getattr(self, "_archive_export", False) or self.config_entry.data.get(CONF_ARCHIVE_EXPORT):
             data[CONF_ARCHIVE_EXPORT] = getattr(self, "_archive_export", False)

@@ -1,6 +1,7 @@
 """Nighttime numerical undershoot and immutable historical forecast recovery."""
 from copy import deepcopy
 from dataclasses import replace
+import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -8,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 from freezegun import freeze_time
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import Context
-from homeassistant.exceptions import Unauthorized
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 import pytest
 
@@ -235,7 +236,7 @@ async def test_native_store_logged_disk_error_cannot_publish_import(hass):
     instance.async_commit_setup()
     await instance._store.async_save(instance._stored())
     with patch.object(instance._store, "_async_write_data", new=AsyncMock(side_effect=WriteError("disk full"))), patch.object(instance, "async_update_listeners") as notify:
-        with pytest.raises(ValueError, match="readback"):
+        with pytest.raises(OSError, match="readback"):
             await instance.async_restore_day_start(DAY, SNAPSHOT, site())
         notify.assert_not_called()
     assert not instance.daily_snapshots and not instance._pending_day_start_imports
@@ -262,8 +263,8 @@ async def test_pending_import_is_not_sensor_visible_and_duplicate_import_is_bloc
     await instance.async_close()
 
 
-async def test_restore_service_requires_admin_and_registers_and_releases_with_owners(hass, hass_read_only_user):
-    services.async_register_reference_service(hass, "owner")
+async def test_restore_service_requires_admin_and_maps_storage_error(hass, hass_read_only_user):
+    services.async_setup_services(hass)
     native = AsyncMock()
     loaded = SimpleNamespace(domain="adaptive_solar", state=ConfigEntryState.LOADED,
                              runtime_data=SimpleNamespace(async_restore_day_start=native))
@@ -275,5 +276,46 @@ async def test_restore_service_requires_admin_and_registers_and_releases_with_ow
         native.assert_not_called()
         await hass.services.async_call("adaptive_solar", services.RESTORE_SERVICE, data, blocking=True)
         native.assert_awaited_once_with(DAY, SNAPSHOT, site())
-    services.async_unregister_reference_service(hass, "owner")
-    assert not hass.services.has_service("adaptive_solar", services.RESTORE_SERVICE)
+        native.side_effect = OSError("private storage location")
+        with pytest.raises(HomeAssistantError, match="Unable to save the Adaptive Solar day-start forecast") as raised:
+            await hass.services.async_call("adaptive_solar", services.RESTORE_SERVICE, data, blocking=True)
+        assert "private storage location" not in str(raised.value)
+    assert hass.services.has_service("adaptive_solar", services.RESTORE_SERVICE)
+
+
+@pytest.mark.parametrize("reload", [False, True])
+async def test_restore_does_not_run_on_unloaded_or_reloaded_entry(hass, reload):
+    from homeassistant.exceptions import ServiceValidationError
+
+    services.async_setup_services(hass)
+    original = SimpleNamespace(async_restore_day_start=AsyncMock())
+    replacement = SimpleNamespace(async_restore_day_start=AsyncMock())
+    entry = SimpleNamespace(domain="adaptive_solar", state=ConfigEntryState.LOADED, runtime_data=original)
+    source_site = site().to_dict()
+    parse_started = asyncio.Event()
+    resume_parse = asyncio.Event()
+    run = hass.async_add_executor_job
+
+    async def pause_parse(target, *args):
+        if target == SiteConfig.from_dict:
+            parse_started.set()
+            await resume_parse.wait()
+        return await run(target, *args)
+
+    with patch.object(hass.config_entries, "async_get_entry", return_value=entry), patch.object(
+        hass, "async_add_executor_job", side_effect=pause_parse
+    ):
+        task = asyncio.create_task(hass.services.async_call("adaptive_solar", services.RESTORE_SERVICE, {
+            "config_entry_id": "owner", "day": DAY, "snapshot": SNAPSHOT, "source_site": source_site,
+        }, blocking=True))
+        await asyncio.wait_for(parse_started.wait(), 2)
+        if reload:
+            entry.runtime_data = replacement
+        else:
+            entry.state = ConfigEntryState.NOT_LOADED
+            del entry.runtime_data
+        resume_parse.set()
+        with pytest.raises(ServiceValidationError):
+            await task
+    original.async_restore_day_start.assert_not_called()
+    replacement.async_restore_day_start.assert_not_called()

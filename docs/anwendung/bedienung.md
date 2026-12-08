@@ -147,6 +147,18 @@ Temperatur- oder Windbindung setzt sie zurück. Ein reiner Wechsel von
 verwirft alte Forecastfeatures, erhält aber eine separat kompatible Schattentabelle.
 Details stehen im [Persistenzvertrag](../technik/implementation-contract.md).
 
+### Einrichten und Änderungen speichern
+
+Im Entwicklungsstand nach 0.2.24 prüft der Assistent Open-Meteo vor dem ersten
+Speichern und nach Änderungen an Standort, Zeitzone, Wettermodellen oder
+Prognosehorizont. Mindestens ein gewähltes Modell muss verwendbare Daten liefern.
+Bei einem Fehler bleibt das letzte Formular geöffnet. Nach einem vorübergehenden
+Ausfall kann es erneut gespeichert werden. Bei falschen Wetterangaben den
+Assistenten mit korrigierten Standortangaben wieder öffnen. Reine Änderungen an
+Stufen, Strings und Archivoptionen benötigen keine neue Wetterprüfung im Formular.
+Eine bereits gespeicherte identische Anlagenkonfiguration lässt sich nicht erneut
+anlegen. Für eine separate Anlage eine dazu passende Konfiguration angeben.
+
 ## 5. Sensoren und Lernstatus
 
 Die konkrete Entity-ID vergibt HA aus Sprache, Namen und Registryzustand. Daher die
@@ -270,7 +282,9 @@ Für Benchmarking gibt es die lesende Antwortaktion
 `adaptive_solar.get_reference_forecasts` mit einer expliziten Liste
 `config_entry_ids` geladener Helios-/Open-Meteo-Referenzeinträge (höchstens 16).
 Sie ändert weder Wetterstände noch Energy-Einstellungen. Das ist keine notwendige
-Einrichtungsaktion; Beispiele stehen im [Aufnahmeleitfaden](../entwicklung/benchmark-aufnahme.md).
+Einrichtungsaktion. Im Entwicklungsstand nach 0.2.24 registriert die Integration
+ihre Aktionen beim Komponentenstart. Archivexport und Wiederherstellung benötigen
+weiterhin einen geladenen Zieleintrag. Beispiele stehen im [Aufnahmeleitfaden](../entwicklung/benchmark-aufnahme.md).
 
 ## 7. Fehlerbehebung und Support
 

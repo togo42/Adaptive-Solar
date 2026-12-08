@@ -56,7 +56,9 @@ async def test_dc_flow_has_own_cap_no_ac_efficiency_and_explicit_meter_boundary(
         "power_entity_id": "sensor.controller_power", "energy_entity_id": "sensor.controller_yield"})
     assert result["step_id"] == "string"
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {**STRING, "add_another": True})
-    with patch("custom_components.adaptive_solar.async_setup_entry", new=AsyncMock(return_value=True)):
+    with patch("custom_components.adaptive_solar.async_setup_entry", new=AsyncMock(return_value=True)), patch(
+        "custom_components.adaptive_solar.weather.OpenMeteoClient.async_forecasts", new=AsyncMock(return_value=(object(),))
+    ):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {**STRING, "id": "east", "azimuth_deg": 90})
         await hass.async_block_till_done()
     assert result["type"] == FlowResultType.CREATE_ENTRY
@@ -73,7 +75,8 @@ async def test_dc_options_edit_binding_and_switch_to_ac_without_reusing_dc_meter
     config = site(bound=True)
     entry = entry_for(hass, config)
     result = await hass.config_entries.options.async_init(entry.entry_id)
-    result = await hass.config_entries.options.async_configure(result["flow_id"], SITE)
+    site_input = {key: config.to_dict()[key] for key in SITE}
+    result = await hass.config_entries.options.async_configure(result["flow_id"], site_input)
     assert result["step_id"] == "dc_inverter"
     result = await hass.config_entries.options.async_configure(result["flow_id"], {"id": "i0", "output_type": "ac", "max_output_kw": 3, "power_entity_id": "sensor.power_0", "energy_entity_id": "sensor.energy_0"})
     assert result["step_id"] == "inverter"

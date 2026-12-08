@@ -20,6 +20,17 @@
         },
         "description": "Free Open-Meteo API for private noncommercial use. Existing inverters and strings are shown sequentially when editing.",
         "data_description": {
+          "latitude": "Site latitude sent to Open-Meteo.",
+          "longitude": "Site longitude sent to Open-Meteo.",
+          "timezone": "Local day boundaries, for example Europe/Berlin.",
+          "weather_models": "Select the models that provide weather for this location.",
+          "forecast_days": "Number of forecast days including today.",
+          "temperature_entity_id": "Outdoor temperature improves local estimates when fresh.",
+          "wind_entity_id": "Outdoor wind helps estimate module temperature.",
+          "irradiance_entity_id": "Use an unshaded horizontal sensor in W/m² or kW/m².",
+          "archive_export": "Enable the private original-input buffer only when it is needed.",
+          "physics_substeps": "Increase the number of physics samples per interval to try finer calculation.",
+          "power_nowcast_window_minutes": "Minutes of recent power readings used to smooth the short-term adjustment.",
           "archive_source_report_profile": "Sparse nights stores unchanged night readings less often for diagnostics. Forecasts, measurement collection and learning remain unchanged. Only applies when original-input archiving is enabled."
         }
       },
@@ -37,7 +48,19 @@
           "output_type": "Physical output measurement boundary",
           "measurement_valid_entity_id": "Measurement source valid (optional: only on permits measurements)"
         },
-        "description": "AC inverter output. Switching to DC clears prior sensor bindings; choose the DC meters in the next form. Optional validity input: only on permits new original measurement reports; off, unknown, unavailable or missing blocks measurements. This is separate from curtailment. New reports are required after recovery; available-potential forecasts remain."
+        "description": "AC inverter output. Switching to DC clears prior sensor bindings; choose the DC meters in the next form. Optional validity input: only on permits new original measurement reports; off, unknown, unavailable or missing blocks measurements. This is separate from curtailment. New reports are required after recovery; available-potential forecasts remain.",
+        "data_description": {
+          "id": "Keep this identifier stable to retain entity and history assignments.",
+          "max_ac_kw": "Maximum AC output in kW, as specified for the inverter.",
+          "efficiency": "AC conversion efficiency as a fraction, for example 0.96.",
+          "power_entity_id": "Power sensor at this output stage for short-term adjustments.",
+          "energy_entity_id": "Cumulative energy sensor at this output stage for learning.",
+          "curtailed_entity_id": "An active signal excludes measurements affected by curtailment.",
+          "add_another": "Continue with an additional item after the existing items.",
+          "remove": "Remove this item when the edit is saved.",
+          "output_type": "Select the physical AC inverter output or the DC controller output.",
+          "measurement_valid_entity_id": "Only an on state permits new measurements."
+        }
       },
       "string": {
         "title": "PV string",
@@ -58,6 +81,24 @@
           "faiman_u0": "Faiman u0 (W/m²/K)",
           "faiman_u1": "Faiman u1 (W/m²/K per m/s)",
           "wind_speed_factor": "Wind factor to coefficient reference height"
+        },
+        "data_description": {
+          "id": "Keep this identifier stable to retain entity and history assignments.",
+          "inverter_id": "Output stage to which this string is physically connected.",
+          "peak_kw": "Sum of the module nameplate ratings for this string in kWp.",
+          "tilt_deg": "Module tilt in degrees from the horizontal.",
+          "azimuth_deg": "Module orientation in degrees clockwise from north.",
+          "loss_fraction": "Estimated system loss as a fraction, for example 0.14.",
+          "temperature_coefficient": "Module power change per degree as a fraction. Divide a datasheet percentage by 100.",
+          "horizon": "Enter the far horizon elevation and beam transmission for each direction.",
+          "add_another": "Continue with an additional item after the existing items.",
+          "remove": "Remove this item when the edit is saved.",
+          "damping_morning": "Additional morning edge reduction, from zero to one.",
+          "damping_evening": "Additional evening edge reduction, from zero to one.",
+          "iam_ashrae_b0": "Direct-beam reflection coefficient. Zero disables the correction.",
+          "faiman_u0": "Heat loss coefficient without wind in W/m²/K.",
+          "faiman_u1": "Additional heat loss coefficient per m/s of wind speed.",
+          "wind_speed_factor": "Scale measured wind speed to the module-temperature reference height."
         }
       },
       "dc_inverter": {
@@ -74,6 +115,18 @@
           "add_another": "Add another output stage",
           "remove": "Remove this output stage",
           "measurement_valid_entity_id": "Measurement source valid (optional: only on permits measurements)"
+        },
+        "data_description": {
+          "id": "Keep this identifier stable to retain entity and history assignments.",
+          "output_type": "Select the physical AC inverter output or the DC controller output.",
+          "max_output_kw": "Nominal PV output limit of the DC charge controller in kW.",
+          "dc_loss_fraction": "Additional loss at the controller, as a fraction.",
+          "power_entity_id": "Power sensor at this output stage for short-term adjustments.",
+          "energy_entity_id": "Cumulative energy sensor at this output stage for learning.",
+          "curtailed_entity_id": "An active signal excludes measurements affected by curtailment.",
+          "add_another": "Continue with an additional item after the existing items.",
+          "remove": "Remove this item when the edit is saved.",
+          "measurement_valid_entity_id": "Only an on state permits new measurements."
         }
       }
     },
@@ -83,7 +136,11 @@
       "at_least_one_inverter": "At least one output stage is required.",
       "invalid_string": "Invalid string, horizon or mapping. Each output stage needs at least one string.",
       "invalid_weather_models": "Select at least one valid weather model.",
-      "invalid_site": "Invalid numeric site setting."
+      "invalid_site": "Invalid numeric site setting.",
+      "cannot_connect": "Open-Meteo returned no usable forecast for these settings. Check the connection and selected models, then try again."
+    },
+    "abort": {
+      "already_configured": "An Adaptive Solar entry already uses the same site configuration."
     }
   },
   "options": {
@@ -106,6 +163,17 @@
         },
         "description": "Free Open-Meteo API for private noncommercial use. Existing inverters and strings are shown sequentially when editing.",
         "data_description": {
+          "latitude": "Site latitude sent to Open-Meteo.",
+          "longitude": "Site longitude sent to Open-Meteo.",
+          "timezone": "Local day boundaries, for example Europe/Berlin.",
+          "weather_models": "Select the models that provide weather for this location.",
+          "forecast_days": "Number of forecast days including today.",
+          "temperature_entity_id": "Outdoor temperature improves local estimates when fresh.",
+          "wind_entity_id": "Outdoor wind helps estimate module temperature.",
+          "irradiance_entity_id": "Use an unshaded horizontal sensor in W/m² or kW/m².",
+          "archive_export": "Enable the private original-input buffer only when it is needed.",
+          "physics_substeps": "Increase the number of physics samples per interval to try finer calculation.",
+          "power_nowcast_window_minutes": "Minutes of recent power readings used to smooth the short-term adjustment.",
           "archive_source_report_profile": "Sparse nights stores unchanged night readings less often for diagnostics. Forecasts, measurement collection and learning remain unchanged. Only applies when original-input archiving is enabled."
         }
       },
@@ -123,7 +191,19 @@
           "output_type": "Physical output measurement boundary",
           "measurement_valid_entity_id": "Measurement source valid (optional: only on permits measurements)"
         },
-        "description": "AC inverter output. Switching to DC clears prior sensor bindings; choose the DC meters in the next form. Optional validity input: only on permits new original measurement reports; off, unknown, unavailable or missing blocks measurements. This is separate from curtailment. New reports are required after recovery; available-potential forecasts remain."
+        "description": "AC inverter output. Switching to DC clears prior sensor bindings; choose the DC meters in the next form. Optional validity input: only on permits new original measurement reports; off, unknown, unavailable or missing blocks measurements. This is separate from curtailment. New reports are required after recovery; available-potential forecasts remain.",
+        "data_description": {
+          "id": "Keep this identifier stable to retain entity and history assignments.",
+          "max_ac_kw": "Maximum AC output in kW, as specified for the inverter.",
+          "efficiency": "AC conversion efficiency as a fraction, for example 0.96.",
+          "power_entity_id": "Power sensor at this output stage for short-term adjustments.",
+          "energy_entity_id": "Cumulative energy sensor at this output stage for learning.",
+          "curtailed_entity_id": "An active signal excludes measurements affected by curtailment.",
+          "add_another": "Continue with an additional item after the existing items.",
+          "remove": "Remove this item when the edit is saved.",
+          "output_type": "Select the physical AC inverter output or the DC controller output.",
+          "measurement_valid_entity_id": "Only an on state permits new measurements."
+        }
       },
       "string": {
         "title": "PV string",
@@ -144,6 +224,24 @@
           "faiman_u0": "Faiman u0 (W/m²/K)",
           "faiman_u1": "Faiman u1 (W/m²/K per m/s)",
           "wind_speed_factor": "Wind factor to coefficient reference height"
+        },
+        "data_description": {
+          "id": "Keep this identifier stable to retain entity and history assignments.",
+          "inverter_id": "Output stage to which this string is physically connected.",
+          "peak_kw": "Sum of the module nameplate ratings for this string in kWp.",
+          "tilt_deg": "Module tilt in degrees from the horizontal.",
+          "azimuth_deg": "Module orientation in degrees clockwise from north.",
+          "loss_fraction": "Estimated system loss as a fraction, for example 0.14.",
+          "temperature_coefficient": "Module power change per degree as a fraction. Divide a datasheet percentage by 100.",
+          "horizon": "Enter the far horizon elevation and beam transmission for each direction.",
+          "add_another": "Continue with an additional item after the existing items.",
+          "remove": "Remove this item when the edit is saved.",
+          "damping_morning": "Additional morning edge reduction, from zero to one.",
+          "damping_evening": "Additional evening edge reduction, from zero to one.",
+          "iam_ashrae_b0": "Direct-beam reflection coefficient. Zero disables the correction.",
+          "faiman_u0": "Heat loss coefficient without wind in W/m²/K.",
+          "faiman_u1": "Additional heat loss coefficient per m/s of wind speed.",
+          "wind_speed_factor": "Scale measured wind speed to the module-temperature reference height."
         }
       },
       "dc_inverter": {
@@ -160,6 +258,18 @@
           "add_another": "Add another output stage",
           "remove": "Remove this output stage",
           "measurement_valid_entity_id": "Measurement source valid (optional: only on permits measurements)"
+        },
+        "data_description": {
+          "id": "Keep this identifier stable to retain entity and history assignments.",
+          "output_type": "Select the physical AC inverter output or the DC controller output.",
+          "max_output_kw": "Nominal PV output limit of the DC charge controller in kW.",
+          "dc_loss_fraction": "Additional loss at the controller, as a fraction.",
+          "power_entity_id": "Power sensor at this output stage for short-term adjustments.",
+          "energy_entity_id": "Cumulative energy sensor at this output stage for learning.",
+          "curtailed_entity_id": "An active signal excludes measurements affected by curtailment.",
+          "add_another": "Continue with an additional item after the existing items.",
+          "remove": "Remove this item when the edit is saved.",
+          "measurement_valid_entity_id": "Only an on state permits new measurements."
         }
       }
     },
@@ -169,7 +279,11 @@
       "at_least_one_inverter": "At least one output stage is required.",
       "invalid_string": "Invalid string, horizon or mapping. Each output stage needs at least one string.",
       "invalid_weather_models": "Select at least one valid weather model.",
-      "invalid_site": "Invalid numeric site setting."
+      "invalid_site": "Invalid numeric site setting.",
+      "cannot_connect": "Open-Meteo returned no usable forecast for these settings. Check the connection and selected models, then try again."
+    },
+    "abort": {
+      "already_configured": "An Adaptive Solar entry already uses the same site configuration."
     }
   },
   "entity": {

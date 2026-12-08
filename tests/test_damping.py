@@ -86,7 +86,9 @@ async def test_native_setup_exposes_and_saves_corrections(hass, enable_custom_in
     result = await hass.config_entries.flow.async_configure(result["flow_id"], SITE)
     result = await hass.config_entries.flow.async_configure(result["flow_id"], INV)
     assert {"horizon", "damping_morning", "damping_evening"} <= {key.schema for key in result["data_schema"].schema}
-    with patch("custom_components.adaptive_solar.async_setup_entry", new=AsyncMock(return_value=True)):
+    with patch("custom_components.adaptive_solar.async_setup_entry", new=AsyncMock(return_value=True)), patch(
+        "custom_components.adaptive_solar.weather.OpenMeteoClient.async_forecasts", new=AsyncMock(return_value=(object(),))
+    ):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {**STRING, "damping_morning": .3, "damping_evening": .6})
         await hass.async_block_till_done()
     assert result["type"] == FlowResultType.CREATE_ENTRY

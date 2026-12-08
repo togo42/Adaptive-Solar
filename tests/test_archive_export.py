@@ -187,12 +187,11 @@ async def export_call(hass, data, context=None):
                                          blocking=True, return_response=True, context=context)
 
 
-async def test_native_admin_export_service_schema_auth_and_ownership(hass, hass_admin_user):
+async def test_native_admin_export_service_schema_and_authorization(hass, hass_admin_user):
     export = ArchiveExport(hass, "service", enabled=True)
     export.record("test", {"value": 1}, NOW)
     export.activate()
-    services.async_register_reference_service(hass, "owner-a")
-    services.async_register_reference_service(hass, "owner-b")
+    services.async_setup_services(hass)
     entry = SimpleNamespace(domain="adaptive_solar", state=ConfigEntryState.LOADED,
                             runtime_data=SimpleNamespace(export=export))
     with patch.object(hass.config_entries, "async_get_entry", return_value=entry):
@@ -205,10 +204,7 @@ async def test_native_admin_export_service_schema_auth_and_ownership(hass, hass_
                       {"generation": "wrong", "cursor": "also-wrong:0"}, {"unexpected": 1}):
             with pytest.raises((vol.Invalid, HomeAssistantError)):
                 await export_call(hass, {"config_entry_id": "owner-a", **extra})
-    services.async_unregister_reference_service(hass, "owner-a")
     assert hass.services.has_service("adaptive_solar", services.EXPORT_SERVICE)
-    services.async_unregister_reference_service(hass, "owner-b")
-    assert not hass.services.has_service("adaptive_solar", services.EXPORT_SERVICE)
     await export.close()
 
 
@@ -256,14 +252,14 @@ async def test_native_entry_setup_only_commits_export_after_platform_success(has
             with patch.object(hass.config_entries, "async_forward_entry_setups", side_effect=RuntimeError("platform failed")):
                 assert not await hass.config_entries.async_setup(entry.entry_id)
             assert not Path(instance.export.root).exists()
-            assert not hass.services.has_service("adaptive_solar", services.EXPORT_SERVICE)
+            assert hass.services.has_service("adaptive_solar", services.EXPORT_SERVICE)
         else:
             assert await hass.config_entries.async_setup(entry.entry_id)
             await hass.async_block_till_done()
             response = await export_call(hass, {"config_entry_id": entry.entry_id})
             assert response["page"]["events"]
             assert await hass.config_entries.async_unload(entry.entry_id)
-            assert not hass.services.has_service("adaptive_solar", services.EXPORT_SERVICE)
+            assert hass.services.has_service("adaptive_solar", services.EXPORT_SERVICE)
     await instance.async_close()
 
 

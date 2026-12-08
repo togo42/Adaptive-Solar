@@ -29,7 +29,7 @@ async def call(hass, ids):
 
 async def test_bridge_returns_exact_native_wh_without_energy_preferences_or_refresh(hass):
     native = AsyncMock(return_value=WH)
-    services.async_register_reference_service(hass, "owner")
+    services.async_setup_services(hass)
     before = datetime.now(timezone.utc)
     with patch.object(hass.config_entries, "async_get_entry", return_value=entry()), patch.object(
             services, "async_get_energy_platforms", new=AsyncMock(return_value={"helios_forecast": native})):
@@ -47,7 +47,7 @@ async def test_bridge_returns_exact_native_wh_without_energy_preferences_or_refr
 async def test_reference_bridge_checks_absolute_utc_hour_and_preserves_offset_representation(hass, offset):
     stamp = T.astimezone(timezone(timedelta(minutes=offset))).isoformat()
     raw = {"wh_hours": {stamp: 100.25}}
-    services.async_register_reference_service(hass, "owner")
+    services.async_setup_services(hass)
     with patch.object(hass.config_entries, "async_get_entry", return_value=entry()), patch.object(
             services, "async_get_energy_platforms", new=AsyncMock(return_value={"helios_forecast": AsyncMock(return_value=raw)})):
         result = await call(hass, ["private-entry"])
@@ -72,7 +72,7 @@ def test_reference_validator_rejects_duplicate_absolute_hour_in_different_offset
     (entry(state=ConfigEntryState.NOT_LOADED), "not_loaded")])
 async def test_bridge_never_reads_missing_unloaded_or_unapproved_entry(hass, configured, status):
     native = AsyncMock(return_value=WH)
-    services.async_register_reference_service(hass, "owner")
+    services.async_setup_services(hass)
     with patch.object(hass.config_entries, "async_get_entry", return_value=configured), patch.object(
             services, "async_get_energy_platforms", new=AsyncMock(return_value={"helios_forecast": native})):
         result = await call(hass, ["private-entry"])
@@ -86,7 +86,7 @@ async def test_bridge_never_reads_missing_unloaded_or_unapproved_entry(hass, con
     {"wh_hours": {T.isoformat(): True}}, {"wh_hours": {T.isoformat(): float("nan")}},
     {"wh_hours": {T.isoformat(): -1}}, {"watts": {T.isoformat(): 100}}])
 async def test_bridge_rejects_malformed_native_values_without_fabricated_energy(hass, raw):
-    services.async_register_reference_service(hass, "owner")
+    services.async_setup_services(hass)
     with patch.object(hass.config_entries, "async_get_entry", return_value=entry()), patch.object(
             services, "async_get_energy_platforms", new=AsyncMock(return_value={"helios_forecast": AsyncMock(return_value=raw)})):
         result = await call(hass, ["private-entry"])
@@ -97,7 +97,7 @@ async def test_bridge_rejects_malformed_native_values_without_fabricated_energy(
 async def test_bridge_timeout_and_provider_error_are_bounded_and_private(hass):
     async def slow(*args):
         await asyncio.sleep(10)
-    services.async_register_reference_service(hass, "owner")
+    services.async_setup_services(hass)
     for provider, expected in ((slow, "timeout"), (AsyncMock(side_effect=RuntimeError("SECRET_PRIVATE_URL")), "error")):
         with patch.object(hass.config_entries, "async_get_entry", return_value=entry()), patch.object(
                 services, "async_get_energy_platforms", new=AsyncMock(return_value={"helios_forecast": provider})), patch.object(services, "PROVIDER_TIMEOUT", 0.01):
@@ -107,30 +107,26 @@ async def test_bridge_timeout_and_provider_error_are_bounded_and_private(hass):
         assert result["private-entry"]["retrieved_at"]
 
 
-async def test_bridge_max_16_duplicate_reads_and_multi_entry_lifecycle(hass):
+async def test_bridge_max_16_duplicate_reads(hass):
     native = AsyncMock(return_value=WH)
-    services.async_register_reference_service(hass, "owner-a")
-    services.async_register_reference_service(hass, "owner-b")
+    services.async_setup_services(hass)
     with patch.object(hass.config_entries, "async_get_entry", return_value=entry("open_meteo_solar_forecast")), patch.object(
             services, "async_get_energy_platforms", new=AsyncMock(return_value={"open_meteo_solar_forecast": native})):
         await call(hass, ["private-entry", "private-entry"])
         native.assert_awaited_once()
         with pytest.raises((vol.Invalid, HomeAssistantError)):
             await call(hass, [f"entry-{i}" for i in range(17)])
-    services.async_unregister_reference_service(hass, "owner-a")
     assert hass.services.has_service("adaptive_solar", services.SERVICE)
-    services.async_unregister_reference_service(hass, "owner-b")
-    assert not hass.services.has_service("adaptive_solar", services.SERVICE)
 
 
-async def test_failed_final_close_still_releases_service_after_platforms_unload(hass):
+async def test_failed_final_close_keeps_component_action_available(hass):
     from custom_components.adaptive_solar import async_unload_entry
-    services.async_register_reference_service(hass, "owner")
+    services.async_setup_services(hass)
     configured = SimpleNamespace(entry_id="owner", runtime_data=SimpleNamespace(async_close=AsyncMock(side_effect=OSError("private storage failure"))))
     with patch.object(hass.config_entries, "async_unload_platforms", new=AsyncMock(return_value=True)):
         with pytest.raises(OSError):
             await async_unload_entry(hass, configured)
-    assert not hass.services.has_service("adaptive_solar", services.SERVICE)
+    assert hass.services.has_service("adaptive_solar", services.SERVICE)
 
 
 def test_service_yaml_selector_is_valid_for_real_ha_and_accepts_explicit_id_array():

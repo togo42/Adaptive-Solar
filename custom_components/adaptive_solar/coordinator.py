@@ -4,7 +4,6 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
-from zoneinfo import ZoneInfo
 from bisect import bisect_left
 from collections import Counter, defaultdict
 import json
@@ -895,7 +894,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         if not isinstance(snapshots, dict) or not isinstance(metadata, dict) or len(snapshots) > 32:
             raise ValueError("invalid snapshots")
         now = datetime.now(UTC)
-        today = now.astimezone(ZoneInfo(site.timezone)).date()
+        today = now.astimezone(site.zone).date()
         current = provenance(site)
         restored, origins = {}, {}
         for day, snapshot in snapshots.items():
@@ -926,7 +925,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         if not self._persistence_active or self._closing:
             raise ValueError("entry persistence is not writable")
         now = datetime.now(UTC)
-        today = now.astimezone(ZoneInfo(self.site.timezone)).date()
+        today = now.astimezone(self.site.zone).date()
         target = datetime.fromisoformat(day).date()
         if (not today - timedelta(days=7) <= target <= today
                 or day in self.daily_snapshots or day in self._pending_day_start_imports):
@@ -939,12 +938,13 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         try:
             await self._store.async_save(self._stored())
             persisted = await self.hass.async_add_executor_job(load_json, self._store.path)
-            data = persisted.get("data", {})
+            data = persisted.get("data") if isinstance(persisted, dict) else None
             expected = {key: value for key, value in snapshot.items() if key != "forecast"}
-            if (data.get("daily_snapshots", {}).get(day) != expected
+            if (not isinstance(data, dict)
+                    or data.get("daily_snapshots", {}).get(day) != expected
                     or data.get("daily_snapshot_curves", {}).get(day) != snapshot.get("forecast")
                     or data.get("daily_snapshot_provenance", {}).get(day) != origin):
-                raise ValueError("day-start forecast storage readback failed")
+                raise OSError("day-start forecast storage readback failed")
             self.daily_snapshots[day], self.daily_snapshot_provenance[day] = snapshot, origin
         finally:
             self._pending_day_start_imports.pop(day, None)
@@ -1422,7 +1422,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         policy = self.export.report_policy
         if not self.export.enabled or policy.profile == FULL:
             return
-        day = now.astimezone(ZoneInfo(self.site.timezone)).date().isoformat()
+        day = now.astimezone(self.site.zone).date().isoformat()
         if policy.attempted_day == day:
             return
         try:
@@ -1562,7 +1562,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 for inv_id, values in alignment.items()}
             # as_of can finalize a target/receipt even without a history mutation.
             # Compare actual joined inputs too; revision/day alone is insufficient.
-            signature = (history_revision, now.astimezone(ZoneInfo(self.site.timezone)).date(), shade_key,
+            signature = (history_revision, now.astimezone(self.site.zone).date(), shade_key,
                          tuple(samples), json.dumps(alignment, sort_keys=True))
             learner, fit_signature, snapshot = self._learner, self._fit_signature, self._training_snapshot
             export_fit_samples, export_fit_as_of = self._export_fit_samples, self._export_fit_as_of
@@ -1809,7 +1809,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         self._archive_comparison(result)
         self.archive = (selected_archive if selected_archive is not None
                         else AdaptiveSolarCoordinator._selected_archive(self.archive, result, self.site, available_at))
-        zone = ZoneInfo(self.site.timezone)
+        zone = self.site.zone
         for offset in range(self.site.forecast_days):
             day = result.issued_at.astimezone(zone).date() + timedelta(days=offset)
             start = datetime.combine(day, time.min, zone).astimezone(UTC)
@@ -1861,7 +1861,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         previous_size = len(self.archive), len(self.intervals)
         self.archive, self.intervals, self._measurement_part_count, self._interval_latest = self._pruned_history(
             self.archive, self.intervals, now)
-        oldest_day = (now.astimezone(ZoneInfo(self.site.timezone)).date() - timedelta(days=7)).isoformat()
+        oldest_day = (now.astimezone(self.site.zone).date() - timedelta(days=7)).isoformat()
         self.daily_snapshots = {key: value for key, value in self.daily_snapshots.items() if key >= oldest_day}
         self.daily_snapshot_provenance = {key: value for key, value in self.daily_snapshot_provenance.items()
                                           if key in self.daily_snapshots}

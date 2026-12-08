@@ -396,10 +396,14 @@ async def test_installer_return_without_usable_runtime_is_not_success(hass, monk
     assert hass.data[runtime.STATE_KEY]["ready"] is False
 
 
-async def test_entry_runtime_failure_precedes_weather_coordinator_and_store(hass, monkeypatch):
+@pytest.mark.parametrize("retry", [False, True])
+async def test_entry_runtime_failure_precedes_weather_coordinator_and_store(hass, monkeypatch, retry):
+    from homeassistant.exceptions import ConfigEntryError, ConfigEntryNotReady
+    from homeassistant.requirements import RequirementsNotFound
     from custom_components.adaptive_solar import coordinator, weather
 
-    failure = runtime.RuntimeDependencyError("synthetic bootstrap failure")
+    failure = (RequirementsNotFound("adaptive_solar", ["synthetic==1"])
+               if retry else runtime.RuntimeDependencyError("synthetic bootstrap failure"))
     ensure = AsyncMock(side_effect=failure)
     monkeypatch.setattr(runtime, "async_ensure_runtime", ensure)
     native_import = ha_importlib.async_import_module
@@ -421,9 +425,9 @@ async def test_entry_runtime_failure_precedes_weather_coordinator_and_store(hass
         spies.append(spy)
     # Deliberately no site data: the gate must precede even config hydration.
     entry = MockConfigEntry(domain="adaptive_solar", data={})
-    with pytest.raises(runtime.RuntimeDependencyError) as raised:
+    with pytest.raises(ConfigEntryNotReady if retry else ConfigEntryError) as raised:
         await async_setup_entry(hass, entry)
-    assert raised.value is failure
+    assert raised.value.__cause__ is failure
     ensure.assert_awaited_once_with(hass)
     assert imported == ["custom_components.adaptive_solar._runtime"]
     for spy in spies:

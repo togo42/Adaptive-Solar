@@ -36,7 +36,10 @@ HAs übrige Requirements oder andere Integrationen. Liefer- und ABI-Grenzen steh
 im [ML-Liefervertrag](../technik/ml-runtime-bundle.md).
 
 Der Coordinator aktualisiert regulär alle fünf Minuten; je Modell/Anlageneintrag
-gibt es einen Wettercache von einer Stunde. Das ist keine globale Abrufquote:
+gibt es einen Wettercache von einer Stunde. Im Entwicklungsstand nach 0.2.24
+sendet bereits der Einrichtungsdialog die Standortkoordinaten und Wetterauswahl
+für eine zeitlich begrenzte Verbindungsprüfung an Open-Meteo. Das gilt bei der
+Erstanlage und bei Änderungen der Wetterabfrage. Das ist keine globale Abrufquote:
 Fehlerwiederholungen, Reloads, mehrere Einträge und eigene Live-CLI-Aufrufe können
 weitere Requests erzeugen. Die kostenlose API erlaubt laut den am 26.10.2026
 geprüften [Bedingungen](https://open-meteo.com/en/terms) nichtkommerzielle Nutzung
