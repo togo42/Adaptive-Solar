@@ -105,6 +105,44 @@ Messstücke bei der ohnehin nötigen Expansion. Fit-Signatur, Reihenfolge,
 numerische Verfahren und Zeitgrenzen bleiben erhalten. Jede Ausgabe behält
 ihre eigenen vollständigen Replay-Chunks und die bisherigen Cursorregeln.
 
+## Teilmodelle bei einem erneuten Fit
+
+Bei gleichen Trainingszeilen und unveränderter zeitlicher Zulassung verwendet
+der Koordinator weiterhin den vollständigen Learner mit seinem ursprünglichen
+Fit-Zeitpunkt. Kommen neue Daten hinzu, können sich nur die jüngsten
+Validierungsstunden ändern. Bisher baute der Learner dann auch die unveränderten
+Regressoren für frühere Zeitfenster komplett neu auf.
+
+Bei einem erforderlichen Fit berechnet der Koordinator zuerst wie bisher die
+zulässigen Trainingsblöcke einschließlich Empfangszeiten, Schattenauswahl und
+Überlappungsgewichten. Erst am einzelnen Aufruf von
+`GradientBoostingRegressor.fit` vergleicht er den Hauptregressor und die
+kausalen Teilmodelle mit dem letzten erfolgreichen Fit desselben Eintrags.
+Ein SHA-256 bindet Wechselrichter, Regime, Merkmalsnamen, Modellparameter
+einschließlich festem Zufallsstart sowie Typ, Form, Reihenfolge und Bytes
+von Merkmalsmatrix, Residuen und Gewichten. Bei Änderungen, nicht unterstützten
+Eingaben oder fehlendem Treffer trainiert der Learner regulär.
+Auch bei Treffern ermittelt er Validierung, Kalibrierung, Schattenfreigaben,
+Aktivierung und Diagnosen für die aktuelle Ausgabe neu. Für den Export
+gelten die aktuellen Fit-Stichproben und der aktuelle Fit-Zeitpunkt.
+
+Fertige Modelle dienen ausschließlich der Vorhersage. Der Worker baut einen
+eigenen Nachfolger auf. Erst nach erfolgreicher Archivauswahl übernimmt der
+Koordinator diesen zusammen mit dem Learner. Ein fehlgeschlagener Fit
+verwendet weiterhin die Physik. Bei Rücksprung vor den Fit-Zeitpunkt,
+Reload, neuem Koordinator und Neustart beginnt die Wiederverwendung leer.
+Das Archiv-Replay kann die Modelle unabhängig davon regulär trainieren.
+
+Pro Eintrag bleibt eine Generation im RAM. Während des Fits können Vorgänger
+und Kandidat gleichzeitig existieren und dieselben Modelle referenzieren.
+Je Generation gelten 48 Modelle und 24 MiB geschätzter Modellbedarf als
+Aufnahmegrenzen. Pro Modell zählen 64 KiB plus je Baum 4 KiB und 128 Byte
+je maximal möglichem Knoten. Bei 100 Bäumen der Tiefe drei passen bis zu
+37 Modelle hinein. Weitere Modelle werden berechnet und für diesen Lauf
+genutzt. Die Grenzen betreffen ausschließlich die Wiederverwendung zwischen
+Fits. Sie begrenzen weder den temporären Arbeitsbedarf noch den Prozess-RSS.
+Es gibt keine neuen gespeicherten Daten oder Änderungen des Exportformats.
+
 ## Upgrade und Rückweg
 
 1. Vor dem Wechsel Codehash, Optionen, Quellbindungen, Journalgenerationen,

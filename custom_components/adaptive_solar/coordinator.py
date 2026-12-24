@@ -38,6 +38,7 @@ from .const import (
 from .core.engine import ForecastEngine, shade_reference_powers
 from .core.comparison_archive import ComparisonArchive
 from .core.early_bias import EarlyBiasShadow
+from .core.fit_cache import FitCache
 from .core.learning import (MAX_MEASUREMENT_EDGE_SECONDS, MIN_MEASUREMENT_COVERAGE,
                             MIN_TRAINING_SECONDS, ResidualLearner, _input_rejection,
                             _valid_output_cap, _valid_shade_factor, _vector, feature_regime,
@@ -1889,6 +1890,10 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 resources["fit_count"] += 1
                 try:
                     candidate = ResidualLearner(timezone_name=self.site.timezone, output_caps=output_caps)
+                    # The worker may finish after cancellation. Publish its private
+                    # generation only with the learner after archive selection.
+                    previous = learner.fit_cache if learner is not None and now >= fit_as_of else None
+                    candidate.fit_cache = previous.candidate() if previous is not None else FitCache()
                     candidate.fit(samples, now, diagnostics=rows)
                 except Exception as err:  # Optional learning must not suppress mandatory physics.
                     learner, fit_signature, fit_as_of = None, None, None

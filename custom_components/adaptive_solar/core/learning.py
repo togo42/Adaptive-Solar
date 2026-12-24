@@ -25,6 +25,7 @@ import numpy as np
 from sklearn.ensemble import GradientBoostingRegressor
 
 from ..const import MAX_PARTIAL_MEASUREMENT_GAP_SECONDS
+from .fit_cache import FitCache
 from .models import TrainingSample, midpoint_lead_hours
 from .rejection import RejectionDetails
 from .shading import SHADE_BASELINE_TOLERANCE, feature_shade_bin, shade_factors_compatible
@@ -339,6 +340,7 @@ class ResidualLearner:
         self._bin_shade_factors: dict[tuple[str, str], dict[tuple[int, int], float]] = {}
         self.status: dict[str, dict] = {}
         self._regime_status: dict[str, dict[str, dict]] = {}
+        self.fit_cache: FitCache | None = None
 
     def fit(self, samples: Iterable[TrainingSample], as_of: datetime,
             *, output_caps: Mapping[str, float] | None = None, diagnostics: dict | None = None) -> ResidualLearner:
@@ -354,6 +356,12 @@ class ResidualLearner:
         if not _aware(as_of):
             raise ValueError("as_of must be timezone-aware")
         as_of = as_of.astimezone(timezone.utc)
+        if self.fit_cache is None:
+            return self._fit(samples, as_of, output_caps, diagnostics)
+        with self.fit_cache.generation(as_of):
+            return self._fit(samples, as_of, output_caps, diagnostics)
+
+    def _fit(self, samples, as_of, output_caps, diagnostics):
         if output_caps is not None:
             for key, cap in output_caps.items():
                 if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not math.isfinite(float(cap)) or float(cap) <= 0:
@@ -494,12 +502,19 @@ class ResidualLearner:
             return
         train_weights = _weights(train)
         weights = _weights(validation)
-        model = GradientBoostingRegressor(
-            n_estimators=100, learning_rate=0.05, max_depth=3,
-            min_samples_leaf=8, loss="huber", random_state=0,
-        )
-        model.fit([_vector(row.features) for row in train],
-                  [row.actual_w - row.baseline_w for row in train], sample_weight=train_weights)
+        def fit_block(block, sample_weight):
+            model = GradientBoostingRegressor(
+                n_estimators=100, learning_rate=0.05, max_depth=3,
+                min_samples_leaf=8, loss="huber", random_state=0,
+            )
+            x = [_vector(row.features) for row in block]
+            y = [row.actual_w - row.baseline_w for row in block]
+            if self.fit_cache is not None:
+                return self.fit_cache.fit((inverter, regime, FEATURE_NAMES), model, x, y, sample_weight)
+            model.fit(x, y, sample_weight=sample_weight)
+            return model
+
+        model = fit_block(train, train_weights)
         full_train_idx = _shade_training_indices(causal_train, tuple(range(len(causal_train))))
         max_train_observed = max(row.observed_at for row in causal_train)
         causal_cache: dict[tuple[int, ...], GradientBoostingRegressor | None] = {full_train_idx: model}
@@ -586,15 +601,7 @@ class ResidualLearner:
                     or len({day(r) for r in avail_rows}) < 3):
                 causal_cache[avail_idx] = None
                 return None
-            sub = GradientBoostingRegressor(
-                n_estimators=100, learning_rate=0.05, max_depth=3,
-                min_samples_leaf=8, loss="huber", random_state=0,
-            )
-            sub.fit(
-                [_vector(r.features) for r in avail_rows],
-                [r.actual_w - r.baseline_w for r in avail_rows],
-                sample_weight=_interval_weights(avail_rows),
-            )
+            sub = fit_block(avail_rows, _interval_weights(avail_rows))
             causal_cache[avail_idx] = sub
             return sub
 

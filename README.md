@@ -17,8 +17,8 @@ Temperatur, Wind, horizontale Globalstrahlung und PV-Leistung unterstützen
 kurzfristige Korrekturen. Ohne qualifizierte Lernhistorie bleibt die Physik aktiv.
 Ein gemeinsamer Zähler kann keine Einzelstringverluste identifizieren.
 
-Der **lokale Entwicklungsstand** ergänzt [inkrementelle Historien und
-Wiederverwendung der Trainingsdaten](docs/technik/ha-performance.md).
+Der **lokale Entwicklungsstand** ergänzt [inkrementelle Historien und die
+Wiederverwendung unveränderter Trainingsdaten und Teilmodelle](docs/technik/ha-performance.md).
 Vor einem Downgrade die Historie mit dem neuen Code vollständig speichern.
 Der [HA-Benchmark](docs/entwicklung/benchmark-ha.md) läuft offline.
 

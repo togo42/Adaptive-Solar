@@ -77,6 +77,18 @@ sind wegen der Hüllen nicht additiv. Auditzeiten aus dem Zeitvergleich ausschli
   `phases` nennt Thread-CPU und Wallzeit je Aufruf in Sekunden. Aufrufe
   verschachteln sich. Die erste Aktualisierung enthält den Startfit.
   Wiederkehrende Vorbereitung separat über `join` ab der zweiten Ausgabe messen.
+- Für neue Trainingsdaten den Zeitraum über mindestens eine weitere
+  abgeschlossene Zielstunde ausdehnen. `phases.fit` misst den gesamten
+  Aufruf von `ResidualLearner.fit` mit allen Teilmodellen. Die erstmalige
+  Anpassung, spätere Anpassungen und vollständige Wiederverwendungen getrennt
+  auswerten. Nur bei einem ausgeführten Fit mit aktivem Teilmodellcache
+  enthält `fit_cache` die Anzahl gespeicherter Modelle (`size`), den
+  geschätzten Platzbedarf (`bytes_used`) und die in diesem Fit angefallenen
+  Zähler. `hits` zählt übernommene Modelle, `misses` neue Signaturen,
+  `bypasses` übersprungene Vergleiche, `capacity_skips` wegen Platzmangels
+  ausgelassene Aufnahmen und `errors` interne Cachefehler. Fehlende
+  Zähler innerhalb eines befüllten Objekts sind null. Für den Gesamteffekt
+  zusätzlich die Prozess-CPU über das gesamte Fenster vergleichen.
 - `metrics` umfasst Restore bis einschließlich lokaler Journalverarbeitung
   und fälliger Speicherungen. `close` und der zweite Restore sind getrennt.
   Die Startzeit des Koordinators ergibt sich aus Restore und erster Ausgabe.

@@ -291,6 +291,41 @@ async def test_zero_energy_measurements_reuse_fit_and_keep_original_replay_input
     await coordinator.async_close()
 
 
+async def test_fit_generation_published_only_after_archive_selection(hass, monkeypatch):
+    config = site()
+    entry = MockConfigEntry(domain="adaptive_solar", data={"site": config.to_dict()})
+    entry.add_to_hass(hass)
+    client, _ = client_for(config)
+    coordinator = AdaptiveSolarCoordinator(hass, entry, config, client)
+    coordinator._archive_result = Mock()
+    start, end = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    coordinator.archive = [training_cell(start, end)]
+    coordinator.intervals = [measurement(start, end, 1)]
+    with freeze_time(NOW):
+        await coordinator._async_update_data()
+        original = coordinator._learner.fit_cache
+        generations = []
+
+        def candidate():
+            generations.append(type(original)())
+            return generations[-1]
+
+        monkeypatch.setattr(original, "candidate", candidate)
+        await coordinator._async_update_data()
+        assert not generations  # Entire learner reused.
+        coordinator.intervals = [measurement(start, end, 1.25)]
+        with monkeypatch.context() as patch:
+            patch.setattr(coordinator, "_async_selected_archive", AsyncMock(side_effect=RuntimeError("selection")))
+            with pytest.raises(RuntimeError, match="selection"):
+                await coordinator._async_update_data()
+        assert len(generations) == 1
+        assert coordinator._learner.fit_cache is original
+        await coordinator._async_update_data()
+        assert len(generations) == 2
+        assert coordinator._learner.fit_cache is generations[1]
+    await coordinator.async_close()
+
+
 async def test_fit_cache_checks_learner_cutoff_for_equal_joined_rows(hass, monkeypatch):
     config = site()
     entry = MockConfigEntry(domain="adaptive_solar", data={"site": config.to_dict()})
@@ -310,8 +345,13 @@ async def test_fit_cache_checks_learner_cutoff_for_equal_joined_rows(hass, monke
         await coordinator._async_update_data()
         assert coordinator._training_snapshot["rows"]["i"]["items"][0]["reasons"] == ["invalid_feature_vector"]
         assert coordinator.resource_diagnostics["fit_count"] == 2
+        previous = coordinator._learner.fit_cache
+        fork = Mock(wraps=previous.candidate)
+        monkeypatch.setattr(previous, "candidate", fork)
         clock.move_to(available)
         await coordinator._async_update_data()
+        fork.assert_not_called()
+        assert coordinator._learner.fit_cache is not previous
         assert coordinator.resource_diagnostics["fit_count"] == 3
         assert coordinator.resource_diagnostics["last_fit_success_at"] == available.isoformat()
     await coordinator.async_close()

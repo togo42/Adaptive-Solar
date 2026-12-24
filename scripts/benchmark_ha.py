@@ -164,6 +164,7 @@ async def run(folder, root, entry_id, start, duration, audit):
     storage.json_helper.prepare_save_json = serialize
     module.join_training = timed(module.join_training, "join")
     module.replay_events = timed(module.replay_events, "replay")
+    module.ResidualLearner.fit = timed(module.ResidualLearner.fit, "fit")
     producer = export.software_provenance()
     if not options.get("archive_export") or not options.get("mtg_shade", {}).get("enabled"):
         raise ValueError("expected enabled MTG and archive export")
@@ -229,6 +230,10 @@ async def run(folder, root, entry_id, start, duration, audit):
         await asyncio.sleep(0)
         if c.resource_diagnostics["fit_error"]:
             raise ValueError("fit failed")
+        cache = getattr(c._learner, "fit_cache", None)
+        fit_cache = {}
+        if cache is not None and "fit" in phase:
+            fit_cache = dict(cache.stats, size=cache.size, bytes_used=cache.bytes_used)
         cycles.append(
             dict(
                 cpu=cpu,
@@ -240,6 +245,7 @@ async def run(folder, root, entry_id, start, duration, audit):
                 resources=c.resource_diagnostics.copy(),
                 parts=c._measurement_part_count,
                 cache=dict(getattr(getattr(c, "_join_cache", None), "stats", {})),
+                fit_cache=fit_cache,
             )
         )
         checks.append(

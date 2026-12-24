@@ -33,7 +33,8 @@ die separate Liste angenommener ML-Ziele ist nicht im Release enthalten.
 ## Lokaler Entwicklungsstand nach dem Fit-Fix
 
 Die [HA-Optimierung](technik/ha-performance.md) beschreibt das neue
-Store-Paar, die Grenzen des Caches und den Rückweg. Der
+Store-Paar, die Wiederverwendung von Trainingsdaten und Teilmodellen,
+die Speichergrenzen und den Rückweg. Der
 [HA-Benchmark](entwicklung/benchmark-ha.md) prüft identische Eingaben lokal.
 
 ## Installation und Anwendung
