@@ -143,6 +143,23 @@ genutzt. Die Grenzen betreffen ausschließlich die Wiederverwendung zwischen
 Fits. Sie begrenzen weder den temporären Arbeitsbedarf noch den Prozess-RSS.
 Es gibt keine neuen gespeicherten Daten oder Änderungen des Exportformats.
 
+## CPU-Zeit im Exportjournal
+
+Messberichte lösen auch zwischen Prognosen Schreibvorgänge im Exportjournal
+aus. Der HA-Worker nutzt die bei der Kapazitätsprüfung ermittelten Zähler
+für den Status nach dem Commit. So entfällt bei neuen Stapeln die zusätzliche
+Summierung aller Ereignisgrößen vor und nach dem Schreiben. Der Abruf zählt
+die kanonischen Bytes je neu hinzukommendem Ereignis und validiert die
+fertige Seite. Im [Speichervertrag](../archiv/archive-storage-contract.md)
+sind die Grenzen, Fehlerfälle und Cursor beschrieben.
+
+Das Journal bleibt kompatibel mit dem bisherigen Archivhost. Weder der
+Abrufrhythmus noch die SQLite-Synchronisation oder die Aufbewahrung ändern
+sich. Der optionale native Originalreader auf dem Host bindet auch reine
+Journaländerungen über den Hash der gemeinsamen Python-Datei. Deshalb
+werden dessen Differentialtests und die des Qualitätsbackends separat
+ausgeführt. Ein HA-Update ändert die Hostinstallation nicht.
+
 ## Upgrade und Rückweg
 
 1. Vor dem Wechsel Codehash, Optionen, Quellbindungen, Journalgenerationen,

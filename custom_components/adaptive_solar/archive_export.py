@@ -21,6 +21,10 @@ CHUNK_BYTES = 200_000
 MAX_INLINE_BYTES = 500_000
 
 
+class _PublishedBatchError(Exception):
+    """Only post-publication status collection failed in the executor."""
+
+
 def json_value(value):
     """Portable JSON, including explicit invalid provider numbers, never pickle."""
     if is_dataclass(value):
@@ -177,11 +181,10 @@ class ArchiveExport:
             self._worker = self.hass.async_create_task(self._drain(), "Adaptive Solar archive export")
 
     def _write(self, events):
-        from .core.archive import ArchiveJournal
+        from .core.archive import ArchiveJournal, CommittedStatsError
 
         if self.journal is None:
             self.journal = ArchiveJournal(self.root)
-        stats = self.journal.stats()
         batch = []
         for kind, text, received, event_id in events:
             data = json.loads(text)
@@ -195,13 +198,22 @@ class ArchiveExport:
                             "dropped_events_since_start": drops},
                             events[-1][2] if events else datetime.now().astimezone(), None))
         if not batch:
-            return stats
+            return self.journal.stats()
         # Every forecast keeps its own state chunks at its own receipt time.
         # Reusing an older chunk set would let its TTL expire while the newer
         # forecast remained in the journal. Append the complete batch atomically.
-        self.journal.append_many(batch)
+        try:
+            _, stats = self.journal.append_many(batch, with_stats=True)
+        except CommittedStatsError as err:
+            # A gap marker in the committed batch is already durable.
+            self._reported_drops = drops
+            if not events:
+                # A page may initialize the journal with only a pending gap.
+                # Its error handling distinguishes ValueError from I/O errors.
+                raise err.__cause__ from None
+            raise _PublishedBatchError from err.__cause__
         self._reported_drops = drops
-        return self.journal.stats()
+        return stats
 
     async def _drain(self):
         async with self._lock:
@@ -213,6 +225,9 @@ class ArchiveExport:
                 self._pending_bytes = 0
                 try:
                     self._stats = await self.hass.async_add_executor_job(self._write, events)
+                except _PublishedBatchError as err:
+                    # Preserve the producer error without inventing a loss.
+                    self._status.update(state="error", last_error=type(err.__cause__).__name__)
                 except Exception as err:
                     # No exception text: provider/config paths can be private.
                     self._status.update(state="error", last_error=type(err).__name__,

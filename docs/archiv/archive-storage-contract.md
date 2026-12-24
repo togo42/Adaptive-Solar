@@ -160,6 +160,23 @@ Validierung erfolgt vor jeder Bereinigung oder Aufnahme. Ein ungültiger
 späterer Chunk, eine unpassende Gesamtgröße oder ein Fehler mitten im Schreiben
 rollen neue Ereignisse, Löschungen und Sequenzfortschreibung gemeinsam zurück.
 
+Im Entwicklungsstand vom 24.12.2026 kann der HA-Export über
+`append_many(events, with_stats=True)` zusätzlich den bestätigten Status
+unter derselben Journalsperre anfordern. Das Ergebnis ist dann ein Paar
+aus Umschlägen und Status. Nach der Zeitbereinigung ermittelt SQLite Anzahl
+und Ereignisbytes einmal. Der Schreiber zieht das für die Kapazitätsgrenzen
+erforderliche Präfix ab und rechnet die neu eingefügten Bytes hinzu.
+Dateigröße und freie Seiten werden nach dem Commit abgelesen. Ein kompletter
+Retry ermittelt den aktuellen Status ohne erneute Sequenzvergabe.
+`stats()` bleibt unabhängig nutzbar. Es gibt keine zusätzlichen gespeicherten
+Zähler und keine Änderung des SQLite-Schemas.
+
+`CommittedStatsError` kennzeichnet einen Fehler der Statusermittlung nach
+bestätigter Veröffentlichung. Der HA-Worker zeigt den Fehler an. Er zählt
+die bestätigten Ereignisse nicht als verloren und meldet dafür im nächsten
+Stapel keine künstliche Lücke. Der Collector verlangt weiter einen
+fehlerfreien Producerstatus für den erfolgreichen Abschluss.
+
 Die Bereinigung betrifft nur bereits vorhandene ältere Ereignisse; die neu
 angenommene Charge bleibt vollständig im Puffer. Die Zeitgrenze richtet sich
 nach ihrem spätesten Empfangszeitpunkt. Ein vollständiger Retry derselben noch
@@ -246,9 +263,15 @@ verwenden weiterhin ihren oben beschriebenen Leerseitenabschluss.
 | `gap` | null oder `reason`, `from`, `to` für einen Cursorbruch |
 
 Eine Seite enthält höchstens 1.000 Ereignisse und 4 MiB inklusive Metadaten.
-Passt das nächste Ereignis nicht in die angefragte Seitengrenze, wird ein Fehler
-statt eines scheinbar abgeschlossenen Abrufs geliefert. Der Abrufende kann eine
-höhere Grenze wählen. Cursor vor dem ältesten Ereignis ergeben eine sichtbare
+Passt bereits das erste verfügbare Ereignis nicht in die angefragte
+Seitengrenze, erhält der Abrufende einen Fehler und kann eine höhere Grenze
+wählen. Andernfalls endet die Seite vor dem ersten nicht mehr passenden
+Ereignis. Die Größenprüfung zählt die einmal kodierte leere Seitenhülle,
+die tatsächliche Ziffernzahl der nächsten Cursorposition, die kanonischen
+UTF-8-Bytes der einzelnen Ereignisse und die Trennkommas. Damit muss beim
+Anfügen kein bereits geprüftes Präfix erneut kodiert werden. Jedes geprüfte
+Ereignis und die fertige Seite durchlaufen weiterhin die jeweiligen
+Validatoren. Cursor vor dem ältesten Ereignis ergeben eine sichtbare
 `retention_or_overflow`-Lücke; ein fremder Generationscursor ergibt
 `generation_changed`. Bei einem Generationswechsel kann der leere numerische
 Lückenbereich `from=1,to=0` auftreten; der Generationsbruch selbst bleibt sichtbar.

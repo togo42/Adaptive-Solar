@@ -48,6 +48,8 @@ SUPPORTED_FACTORY_SOURCES = frozenset(factory for factory, _ in SUPPORTED_FACTOR
 SUPPORTED_ARCHIVE_SOURCES = frozenset({
     "2788a9e113dd80a348a6d70c1be055e7ae97509046592a93cad2a8fa73694660",
     "eadc990a6269fc2258416b9e1f14cf61c976cd0ed247084cb7e74a0beb8dc03f",
+    # HA journal sizing and post-commit stats. Same ArchiveStore reader.
+    "8566c6b6cce1da7d95c1b693d3468fb8ab258d8c45f3b0f21dba1767a0fbabf2",
 })
 _HEX = re.compile(r"[0-9a-f]{64}\Z")
 _SHARED_KEYS = types.MappingProxyType({key: key for key in (

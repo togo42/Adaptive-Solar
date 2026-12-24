@@ -49,6 +49,13 @@ Semantikabgleich. Schema 1, Runtimegrenzen, Binärhash, Protokoll und maximale
 Tiefe werden geprüft. Ein geänderter Binär-, Adapter-, Reader- oder Runtimestand
 während des Scopes verhindert einen erfolgreichen Abschluss.
 
+Der Entwicklungsstand vom 24.12.2026 ergänzt den Dateihash für die
+[Journaloptimierung](../technik/ha-performance.md#cpu-zeit-im-exportjournal)
+im Reader und im optionalen Qualitätsbackend. Der Python-Code des
+Originalreaders und die Rust-Implementierung bleiben unverändert.
+Die Bindung eines Host-Manifests an die konkreten installierten Dateien
+bleibt erforderlich.
+
 Rust 1.90.0, die direkten Cargo-Versionen und `Cargo.lock` binden den Build.
 Toolchain und Cratecache können außerhalb der normalen Installation unter
 ignorierten Artefaktpfaden liegen. Beispiel nach Einrichtung dieser Toolchain:

@@ -30,6 +30,10 @@ class ArchiveError(ValueError):
     """Invalid archive data or an operation that cannot be completed safely."""
 
 
+class CommittedStatsError(ArchiveError):
+    """The batch is durable but reading its requested status failed."""
+
+
 def _canonical_json_bytes(value) -> bytes:
     """Encode canonical JSON after the caller has established string keys.
 
@@ -346,11 +350,13 @@ class ArchiveJournal:
     def append(self, kind, payload, received_at, event_id=None):
         return self.append_many([(kind, payload, received_at, event_id)])[0]
 
-    def append_many(self, events):
+    def append_many(self, events, *, with_stats=False):
         """Atomically append a whole bounded producer batch, including its manifest.
 
         Each item is (kind, payload, aware_received_at, event_id_or_none). A retry
         must contain only known IDs or only new IDs, never a partially known batch.
+        With with_stats=True return (envelopes, post-commit status) under one
+        journal lock. CommittedStatsError distinguishes a later status failure.
         """
         if not isinstance(events, (list, tuple)) or not 1 <= len(events) <= self.max_events:
             raise ArchiveError("Archive batch must fit the event bound")
@@ -395,6 +401,8 @@ class ArchiveJournal:
             if known:
                 if prepared:
                     raise ArchiveError("Archive batch retry is partially known; refusing partial publication")
+                if with_stats:
+                    return known, self._committed_stats(conn, meta)
                 return known
             _int(sequence + len(prepared), "next sequence", 1)
             # Validate the whole batch before mutations. Prune old rows before
@@ -405,19 +413,30 @@ class ArchiveJournal:
             first_retained = conn.execute("SELECT min(sequence) FROM events WHERE received_at>=?", (cutoff,)).fetchone()[0]
             prefix_end = (sequence if first_retained is None else first_retained) - 1
             dropped = conn.execute("DELETE FROM events WHERE sequence<=?", (prefix_end,)).rowcount
-            rows, size = conn.execute("SELECT count(*),coalesce(sum(length(raw)),0) FROM events").fetchone()
-            while rows + len(prepared) > self.max_events or size + total_bytes > self.max_bytes:
-                seq, length = conn.execute("SELECT sequence,length(raw) FROM events ORDER BY sequence LIMIT 1").fetchone()
-                conn.execute("DELETE FROM events WHERE sequence=?", (seq,))
-                rows -= 1
-                size -= length
-                dropped += 1
+            rows, size = self._event_totals(conn)
+            rows += len(prepared)
+            size += total_bytes
+            if rows > self.max_events or size > self.max_bytes:
+                # The complete batch fits by construction. Find the shortest
+                # additional prefix needed for both limits in one ordered scan.
+                for seq, length in conn.execute("SELECT sequence,length(raw) FROM events ORDER BY sequence"):
+                    rows -= 1
+                    size -= length
+                    if rows <= self.max_events and size <= self.max_bytes:
+                        break
+                dropped += conn.execute("DELETE FROM events WHERE sequence<=?", (seq,)).rowcount
             for event, raw in prepared:
                 conn.execute("INSERT INTO events VALUES(?,?,?,?)",
                              (event["sequence"], event["event_id"], event["received_at"], raw))
-            conn.execute("UPDATE metadata SET value=? WHERE key='next_sequence'", (str(sequence + len(prepared)),))
-            conn.execute("UPDATE metadata SET value=? WHERE key='dropped_events'", (str(int(meta["dropped_events"]) + dropped),))
-            return [event for event, _ in prepared]
+            meta["next_sequence"] = str(sequence + len(prepared))
+            meta["dropped_events"] = str(int(meta["dropped_events"]) + dropped)
+            conn.execute("UPDATE metadata SET value=? WHERE key='next_sequence'", (meta["next_sequence"],))
+            conn.execute("UPDATE metadata SET value=? WHERE key='dropped_events'", (meta["dropped_events"],))
+            published = [event for event, _ in prepared]
+            if with_stats:
+                conn.commit()
+                return published, self._committed_stats(conn, meta, (rows, size))
+            return published
 
     def page(self, cursor=None, *, limit=100, max_bytes=2 * 1024 * 1024):
         _int(limit, "page limit", 1, MAX_PAGE_EVENTS)
@@ -438,28 +457,51 @@ class ArchiveJournal:
             position = max(start, oldest - 1)
             page = dict(schema=SCHEMA, generation=gen, oldest_sequence=oldest, requested_cursor=cursor,
                         next_cursor=f"{gen}:{position}", events=[], gap=gap)
+            # Only the decimal suffix of next_cursor and the contents of the
+            # events array change. Count the fixed header and brackets once.
+            used = len(canonical_bytes(page)) - len(str(position))
+            empty_events = len(canonical_bytes({"events": []}))
             for seq, raw in conn.execute("SELECT sequence,raw FROM events WHERE sequence>? ORDER BY sequence LIMIT ?", (position, limit)):
                 event = validate_envelope(json.loads(raw))
-                candidate = {**page, "events": [*page["events"], event], "next_cursor": f"{gen}:{seq}"}
-                if len(canonical_bytes(candidate)) > max_bytes:
+                # Stored JSON need not be canonical. Encode the new event at
+                # full page nesting depth, even if it exceeds the remaining
+                # budget. Compact JSON uses a single comma between events.
+                added = len(canonical_bytes({"events": [event]})) - empty_events
+                if page["events"]:
+                    added += 1
+                if used + added + len(str(seq)) > max_bytes:
                     if not page["events"]:
                         raise ArchiveError("Page byte bound cannot fit next event; increase max_bytes")
                     break
-                page = candidate
+                used += added
+                page["events"].append(event)
+                page["next_cursor"] = f"{gen}:{seq}"
             return validate_page(page)
+
+    @staticmethod
+    def _event_totals(conn):
+        return conn.execute("SELECT count(*),coalesce(sum(length(raw)),0) FROM events").fetchone()
+
+    def _stats(self, conn, meta, totals=None):
+        rows, size = self._event_totals(conn) if totals is None else totals
+        return dict(schema=SCHEMA, generation=meta["generation"], events=rows, event_bytes=size,
+                    dropped_events=int(meta["dropped_events"]), next_sequence=int(meta["next_sequence"]),
+                    max_bytes=self.max_bytes, max_events=self.max_events, retention_hours=self.retention_hours,
+                    disk_bytes=(self.root / "journal.sqlite3").stat().st_size,
+                    physical_limit_bytes=self.physical_limit_bytes,
+                    freelist_bytes=conn.execute("PRAGMA freelist_count").fetchone()[0]
+                    * conn.execute("PRAGMA page_size").fetchone()[0],
+                    transient_disk_budget_bytes=2 * self.physical_limit_bytes + 65536)
+
+    def _committed_stats(self, conn, meta, totals=None):
+        try:
+            return self._stats(conn, meta, totals)
+        except Exception as err:
+            raise CommittedStatsError("Journal status unavailable after publication") from err
 
     def stats(self):
         with _lock(self.root), self._db() as conn:
-            meta = dict(conn.execute("SELECT key,value FROM metadata"))
-            rows, size = conn.execute("SELECT count(*),coalesce(sum(length(raw)),0) FROM events").fetchone()
-            return dict(schema=SCHEMA, generation=meta["generation"], events=rows, event_bytes=size,
-                        dropped_events=int(meta["dropped_events"]), next_sequence=int(meta["next_sequence"]),
-                        max_bytes=self.max_bytes, max_events=self.max_events, retention_hours=self.retention_hours,
-                        disk_bytes=(self.root / "journal.sqlite3").stat().st_size,
-                        physical_limit_bytes=self.physical_limit_bytes,
-                        freelist_bytes=conn.execute("PRAGMA freelist_count").fetchone()[0]
-                        * conn.execute("PRAGMA page_size").fetchone()[0],
-                        transient_disk_budget_bytes=2 * self.physical_limit_bytes + 65536)
+            return self._stats(conn, dict(conn.execute("SELECT key,value FROM metadata")))
 
     def verify(self):
         """Explicit full SQLite and envelope integrity check, outside append hot paths."""
