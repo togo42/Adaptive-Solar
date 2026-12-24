@@ -5,6 +5,47 @@ versionierten Release- und Prüfberichten übernommen. Sie beschreiben damalige
 Prüfungen; die Dokumentationsneuordnung ist weder ein neuer vollständiger
 Integrationsreview noch eine erneute Laufzeitprüfung.
 
+## 24.12.2026 – Exportjournal und Cursorgrenzen
+
+Der [Journalvergleich](../technik/ha-performance.md#cpu-zeit-im-exportjournal)
+für `73af7d4` gegenüber `815ed73` umfasste den Schreibpfad mit Status nach dem Commit
+und die Größenprüfung beim Seitenabruf. Zusätzlich zum Self-Review prüften
+die Bearbeiter beider Pfade jeweils den anderen Pfad und dessen Aufrufer.
+Bei einem Statusfehler nach dauerhaftem Schreiben konnte der Worker die
+bestätigten Ereignisse als verloren zählen. Die gezielte Nachprüfung
+bestätigte den korrigierten Fehlerpfad einschließlich der Folgeaufnahme
+und der Seiteninitialisierung. Fehler vor dem Commit bleiben separat sichtbar.
+
+Der gewählte externe Änderungsreview mit Gemini Helium High über `agy` 1.6.4
+(`gemini-helium-high`, Effort `high`) ergab `mergeable` ohne Befunde.
+Der Umfang enthielt die elf geänderten Dateien und 21 zugehörige
+Schnittstellen sowie die Diffs der beiden Archivmodule. Der Eingabetext
+ließ sich aus acht bestätigten Blöcken bytegenau rekonstruieren.
+Die Auswertung prüfte vier Kontextcodes in Reihenfolge, neun erfolgreiche
+Turns derselben Sitzung, keine Werkzeugschritte im Stream, striktes
+Antwortschema, Exitcode sowie unveränderte CLI- und Quellhashes. Der Stream
+belegt die interne Kontextbelegung und Kompaktierung nur eingeschränkt.
+Das Ergebnis ist ein Änderungsreview ohne native Grok- oder Codex-Gesamtserie
+und ohne Releasefreigabe. Dieser nachträgliche Nachweis liegt außerhalb des
+Prüftexts.
+
+| Gegenstand | SHA-256 |
+| --- | --- |
+| Öffentliches Inventar | `80ce6b96049cf20aef0a79281838f0419b11a7e97d4a90571b8074e44e5023a6` |
+| Eingebetteter Textumfang | `34557944d9f91b6f9531d1f5e4e5721dabbf90a2c58f462f88af68da9b36ee80` |
+| Agy-Eingabestrom | `99cf0539b6ba13c125e38a6086a3560e22abfa200877818674e586058f5c0d3b` |
+| Prüfbeleg | `3416148a3962c54bcb223788ca6abcf71889bb7fa31979332c9c67097d8dc394` |
+
+Die Differentialprüfungen deckten Byte- und Zeilengrenzen, Stellenwechsel im
+Cursor, Unicode, fremde Generationen, beschädigte Umschläge, Zeitretention,
+Kapazität, Wiederholungen und SQLite-Fehler ab. Zwei native Positivkontrollen
+erkannten zunächst den Fallback beim geänderten Archivdateihash. Nach dem
+Abgleich der unveränderten Originalreader und der Ergänzung der beiden
+Hashlisten bestanden alle 49 nativen Prüfungen. Ruff, Abhängigkeitsprüfung
+und Wheelbau waren erfolgreich. Die Prüfung der gefüllten lokalen Journale
+ergab identische Seiten und Statusdaten. Sie erlaubt keine Aussage zur
+produktiven Gesamtlast oder Prognosegüte.
+
 ## 24.12.2026 – Teilmodelle bei einem erneuten Fit
 
 Der [Teilmodellcache](../technik/ha-performance.md#teilmodelle-bei-einem-erneuten-fit)
