@@ -35,7 +35,9 @@ from .core.engine import ForecastEngine, shade_reference_powers
 from .core.comparison_archive import ComparisonArchive
 from .core.early_bias import EarlyBiasShadow
 from .core.learning import (MAX_MEASUREMENT_EDGE_SECONDS, MIN_MEASUREMENT_COVERAGE,
-                            MIN_TRAINING_SECONDS, ResidualLearner, feature_regime, ghi_feature_values, lead_bin)
+                            MIN_TRAINING_SECONDS, ResidualLearner, _input_rejection,
+                            _valid_output_cap, _valid_shade_factor, _vector, feature_regime,
+                            ghi_feature_values, lead_bin)
 from .core.measurement import MeasurementIndex, MeasuredBlock, blocks as measured_blocks, can_follow, continuity, expand_interval, integrate_original
 from .core.models import ForecastPoint, Observation, SiteConfig, TrainingSample, midpoint_lead_hours, utc_time
 from .core.nowcast import PowerObservationHistory
@@ -62,6 +64,18 @@ _LOGGER = logging.getLogger(__name__)
 # when archived baseline/feature semantics change; measurements are independent.
 LEARNING_FEATURE_CONTRACT = "beam-shade-table-v1"
 CURTAILMENT_MEASUREMENT_CONTRACT = "non-restored-control-v1"
+
+
+def _fit_time_rejection(row: TrainingSample, as_of: datetime, output_caps: Mapping[str, float]) -> str | None:
+    if row.observed_at > as_of:
+        return "observation_not_yet_available"
+    # A qualified source cell can extend up to one allowed edge past the
+    # measured support. Reuse the learner gate for rows close to that boundary.
+    if (as_of - row.end).total_seconds() > MAX_MEASUREMENT_EDGE_SECONDS:
+        return None
+    reason = _input_rejection(row, as_of, _vector(row.features), _valid_shade_factor(row.features),
+                              _valid_output_cap(row.features, output_caps.get(row.inverter_id)))
+    return reason if reason == "target_not_yet_completed" else None
 
 
 def state_number(state, now: datetime, kind: str, *, max_age: int = SENSOR_MAX_AGE_SECONDS,
@@ -591,7 +605,6 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             client.archive_sink = self.export.record
         self._export_fit_samples = []
         self._export_observation_sources = []
-        self._export_fit_as_of = None
         self._export_software = None
         self._shade_session_id = str(uuid4())
         self._shade_step_sequence = 0
@@ -624,6 +637,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         self._curtailment_tracking_active = False
         self._learner = None
         self._fit_signature = None
+        self._fit_as_of: datetime | None = None
         self._training_snapshot: dict | None = None
         self._bias_shadow = None
         self._bias_fit_signature = None
@@ -732,6 +746,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             # Keep independently validated meters and actually published daily
             # snapshots, but never reuse those features or a derived learner.
             self._learner = self._fit_signature = None
+            self._fit_as_of = None
             self._training_snapshot = None
             self.learner_status = {}
         try:
@@ -1770,7 +1785,6 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                     inputs={inv_id: decision["input"] for inv_id, decision in decisions.items()},
                     decisions=decisions,
                 )
-            shade_key = json.dumps(shading.to_dict(), sort_keys=True)
             alignment = {}
             targets = {}
             resources = dict(self.resource_diagnostics)
@@ -1791,14 +1805,16 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             resources["accepted_unique_measured_hours"] = {
                 inv_id: values.get("accepted_unique_measured_seconds", 0) / 3600
                 for inv_id, values in alignment.items()}
-            # as_of can finalize a target/receipt even without a history mutation.
-            # Compare actual joined inputs too; revision/day alone is insufficient.
-            signature = (history_revision, now.astimezone(ZoneInfo(self.site.timezone)).date(), shade_key,
-                         tuple(samples), json.dumps(alignment, sort_keys=True))
+            # Compare the complete joined inputs and the learner's time gates
+            # for the receipt and completion of the original forecast cell.
+            sample_key = tuple(samples)
+            signature = (sample_key, tuple(_fit_time_rejection(row, now, output_caps) for row in samples))
             learner, fit_signature, snapshot = self._learner, self._fit_signature, self._training_snapshot
-            export_fit_samples, export_fit_as_of = self._export_fit_samples, self._export_fit_as_of
+            fit_as_of, export_fit_samples = self._fit_as_of, self._export_fit_samples
+            evaluated_at = detail_time(now)
             resources["fit_seconds"] = 0.0
-            if self._learner is None or self._fit_signature != signature:
+            # A clock rollback can move issuance before the cached fit cutoff.
+            if learner is None or fit_signature != signature or now < fit_as_of:
                 rows = {}
                 started = perf_counter()
                 resources["fit_count"] += 1
@@ -1806,31 +1822,32 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                     candidate = ResidualLearner(timezone_name=self.site.timezone, output_caps=output_caps)
                     candidate.fit(samples, now, diagnostics=rows)
                 except Exception as err:  # Optional learning must not suppress mandatory physics.
-                    learner, fit_signature = None, None
-                    export_fit_samples, export_fit_as_of = [], None
+                    learner, fit_signature, fit_as_of = None, None, None
+                    export_fit_samples = []
                     rows = {}  # A partially fitted model has no valid row decisions.
                     resources.update({"fit_error": type(err).__name__, "last_fit_failure_at": now.isoformat(),
                                       "fit_failure_count": resources["fit_failure_count"] + 1})
                     _LOGGER.warning("Residual fitting failed; using physics: %s", type(err).__name__)
                 else:
-                    learner, fit_signature = candidate, signature
+                    learner, fit_signature, fit_as_of = candidate, signature, now
                     if self.export.enabled:
-                        export_fit_samples, export_fit_as_of = json_value(samples), now.isoformat()
+                        export_fit_samples = json_value(samples)
                     resources.update({"fit_error": None, "last_fit_success_at": now.isoformat()})
                 resources["fit_seconds"] = max(0.0, perf_counter() - started)
-                snapshot = {"evaluated_at": detail_time(now), "alignment": alignment,
+                snapshot = {"evaluated_at": evaluated_at, "alignment": alignment,
                             "targets": targets, "rows": rows}
             else:
                 resources["fit_reuse_count"] += 1
-            # Diagnostic counts and details describe the SAME actual fit input.
-            # A cache hit must not attach the current time to old row decisions.
+            # Keep v1 target counts paired with their fit details. The current
+            # alignment has its own cutoff and drives the live blocking reasons.
             status = {}
+            empty_alignment = {"completed_target_cells": 0, "pending_target_cells": 0,
+                               "accepted_target_cells": 0, "rejected_target_cells": 0,
+                               "accepted_unique_measured_seconds": 0,
+                               "accepted_unique_target_hours": 0, "rejection_reasons": {}}
             for inv in self.site.inverters:
                 beam_shade = beam_shade_by_inv[inv.id]
-                quality = snapshot["alignment"].get(inv.id, {"completed_target_cells": 0, "pending_target_cells": 0,
-                                                "accepted_target_cells": 0, "rejected_target_cells": 0,
-                                                "accepted_unique_measured_seconds": 0,
-                                                "accepted_unique_target_hours": 0, "rejection_reasons": {}})
+                quality = alignment.get(inv.id, empty_alignment)
                 reasons = list(quality["rejection_reasons"])
                 if meter_quality[inv.id]["energy_source"] != "valid_reported_state":
                     reasons.append("missing_energy_source" if not inv.energy_entity_id else "invalid_or_unavailable_energy_source")
@@ -1842,7 +1859,9 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                                     if learner else {"state": "fit_failed"}),
                     "beam_shade": beam_shade,
                     "beam_shade_windows": shading.window_diagnostics(inv.id, as_of=now),
-                    "training_quality": {"meter": meter_quality[inv.id], "alignment": quality,
+                    "training_quality": {"meter": meter_quality[inv.id],
+                        "current_alignment": {**quality, "evaluated_at": evaluated_at},
+                        "alignment": snapshot["alignment"].get(inv.id, empty_alignment),
                         "rejection_details": {"schema_version": 1, "evaluated_at": snapshot["evaluated_at"],
                             "targets": snapshot["targets"].get(inv.id, RejectionDetails().to_dict()),
                             "rows": snapshot["rows"].get(inv.id, RejectionDetails().to_dict())},
@@ -1868,14 +1887,13 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             resources["forecast_seconds"] = max(0.0, perf_counter() - started)
             # Shadow has no path into ForecastResult.points or operational learning.
             bias, bias_signature = self._bias_shadow, self._bias_fit_signature
-            bias_key = tuple(samples)
             candidate_points = []
             bias_status = {}
             try:
-                if bias is None or bias_signature != bias_key:
+                if bias is None or bias_signature != sample_key:
                     candidate_bias = EarlyBiasShadow(timezone_name=self.site.timezone, output_caps=output_caps)
                     candidate_bias.fit(samples, now)
-                    bias, bias_signature = candidate_bias, bias_key
+                    bias, bias_signature = candidate_bias, sample_key
                 bias_status = {"policy": "early-bias-shadow-v1", "operational_use": False,
                                "fit_error": None, "fit_evaluated_at": bias.evaluated_at, "learning": bias.status}
                 for point in result.points:
@@ -1946,19 +1964,19 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                         **({"mtg_shade": mtg_evidence} if mtg_evidence is not None else {}),
                         "early_bias_shadow": {"status": bias_status, "points": json_value(candidate_points)},
                         "individual_model_physics": individual_model_physics,
-                    }, {"history_revision": history_revision, "fit_as_of": export_fit_as_of,
+                    }, {"history_revision": history_revision, "fit_as_of": fit_as_of,
                         "fit_samples": export_fit_samples, "shading": shading.to_dict(),
                         "shading_before": shading_before,
                         "training_snapshot": snapshot, "learner_available": learner is not None}, computed_at)
                 except Exception as err:
                     events = [("export_failure", json.dumps({"error_type": type(err).__name__}), now, None)]
             return (result, status, shading, learner, fit_signature, snapshot, resources,
-                    bias, bias_signature, bias_status, tuple(candidate_points), events, export_fit_samples, export_fit_as_of,
+                    bias, bias_signature, bias_status, tuple(candidate_points), events, export_fit_samples, fit_as_of,
                     raw_result, mtg_state)
 
         try:
             (result, status, shading, learner, fit_signature, snapshot, resources,
-             bias, bias_signature, bias_status, candidate_points, export_events, export_fit_samples, export_fit_as_of,
+             bias, bias_signature, bias_status, candidate_points, export_events, export_fit_samples, fit_as_of,
              raw_result, mtg_state) = await self.hass.async_add_executor_job(calculate)
         except Exception:
             if not self._closing:
@@ -1975,7 +1993,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             if not self._closing:
                 self._capture_comparison(None, received_at=datetime.now(UTC))
             raise
-        self._export_fit_samples, self._export_fit_as_of = export_fit_samples, export_fit_as_of
+        self._export_fit_samples, self._fit_as_of = export_fit_samples, fit_as_of
         self._learner, self._fit_signature, self._training_snapshot = learner, fit_signature, snapshot
         self.resource_diagnostics = resources
         self._bias_shadow, self._bias_fit_signature = bias, bias_signature

@@ -1,7 +1,8 @@
 # Zeitlich zuordenbare Ablehnungsdiagnose
 
-Stand: 27.10.2026. Seit Version 0.2.13 verfügbar; Veröffentlichung und
-HA-Rollout sind im [Prüfstand](../entwicklung/pruefnachweise.md) separat nachgewiesen.
+Die Ablehnungsdiagnose ist seit Version 0.2.13 verfügbar. Veröffentlichung und
+HA-Rollout sind im [Prüfstand](../entwicklung/pruefnachweise.md) nachgewiesen.
+Der aktuelle Alignment-Stand ist im lokalen Entwicklungsstand ergänzt.
 Die Diagnose beschreibt vorhandene Entscheidungen; Prognosen, Messlabels, Schwellenwerte und ML-Freigabe ändern
 sich dadurch nicht. Die separat vorbereitete Anzeige gehört zum Repository
 HA-Config und wird hier nicht verändert.
@@ -86,13 +87,14 @@ Diagnosewert ausgewiesen und erzeugt kein neues Modellregime.
 
 ## 3. Snapshot, Speicher und Grenzen
 
-Ebenfalls ausdrücklich abgestimmt: `alignment` und beide Detailgruppen werden
-zusammen mit dem tatsächlichen Fit eingefroren. Bei unveränderter Fitsignatur
-bleiben sie einschließlich `evaluated_at` erhalten. Die aktuelle Zählerquelle
-unter `meter` und die Schattenfensteranzeige bleiben aktuelle Diagnosen und
-tragen nicht diesen historischen Auswertungsanspruch. Der bestehende Fittrigger
-(Historienrevision, lokaler Tag, Schattentabellenstand) bleibt unverändert;
-ohne neuen Trigger kann der Diagnosesnapshot bis zum nächsten Tag alt bleiben.
+`alignment` und beide Detailgruppen werden zusammen mit dem tatsächlichen Fit
+eingefroren. Bei Wiederverwendung bleiben sie einschließlich `evaluated_at`
+erhalten. So passen beispielsweise die Zielzähler zum Zeitfenster und zu den
+Ablehnungsgründen des damaligen Fits. `current_alignment` enthält die
+Alignmentstatistik aus dem aktuellen Join und dessen eigenes `evaluated_at`.
+Auch `meter`, die Schattenfensteranzeige und `blocking_reasons` verwenden den
+aktuellen Durchlauf. Die [Fit-Wiederverwendung](forecast-resilience.md#optionales-residualmodell)
+richtet sich nach den vollständigen Zeilen und ihrer zeitlichen Verfügbarkeit.
 
 Es gibt keine zusätzliche Archivkopie außerhalb der bestehenden begrenzten
 Worker-Snapshots, keine persistierten Detaildaten, neuen Recorderreihen,
