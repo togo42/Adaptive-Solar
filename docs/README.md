@@ -11,7 +11,7 @@ Die Fachverträge für Physik, Lernen und Speicherformate bleiben unverändert.
 Ältere Versionen und Prüfungen bleiben historisch unter
 [Releases](releases/README.md) und [Prüfnachweise](entwicklung/pruefnachweise.md).
 
-Installiert ist **[0.2.24](releases/release-0.2.24.md)** mit ausschließlich der additiven
+Der damalige Installationsstand war **[0.2.24](releases/release-0.2.24.md)** mit ausschließlich der additiven
 [Schattenfenster-Diagnose](technik/schattenfenster-diagnose.md).
 Der native Readback bestätigt Core 2026.11.0, exakte Releasebytes, geladene Einträge,
 erhaltene Bestandsdaten und vollständige tabellenkonsistente Fensterdiagnosen.
@@ -29,6 +29,12 @@ installierten Releasevertrag, keine vollständige Produktabnahme. Der historisch
 Vorbereitungsnachweis für `9c9a709` ersetzt keine aktuelle Prüfung. Karten und
 Dashboardressourcen in HA-Config sind nicht Teil dieses Integrationsauftrags;
 die separate Liste angenommener ML-Ziele ist nicht im Release enthalten.
+
+## Lokaler Entwicklungsstand nach dem Fit-Fix
+
+Die [HA-Optimierung](technik/ha-performance.md) beschreibt das neue
+Store-Paar, die Grenzen des Caches und den Rückweg. Der
+[HA-Benchmark](entwicklung/benchmark-ha.md) prüft identische Eingaben lokal.
 
 ## Installation und Anwendung
 

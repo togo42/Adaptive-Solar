@@ -78,7 +78,7 @@ async def test_invalid_raw_shade_primary_survives_setup_delay_and_close_byte_exa
         active.async_commit_setup()
         active._schedule_save()
         writable, pending = active._persistence_active, active._save_pending
-        await active._store._async_callback_delayed_write()
+        await active._async_flush_history()
         await active.async_close()
         assert path.read_bytes() == original
         assert active._history_storage_status == "invalid_primary_preserved_read_only"
@@ -106,7 +106,7 @@ async def test_accepted_raw_shade_stores_remain_writable_without_invented_legacy
         assert active._store_writable
         assert active.shading.transmittance("dc", 182, 20, as_of=NOW) == (.35 if kind == "current" else 1)
         active.async_commit_setup()
-        await active._store._async_callback_delayed_write()
+        await active._async_flush_history()
         await active.async_close()
         restored, _ = instance(hass, entry=entry, output_type=output_type)
         await restored.async_restore()
@@ -234,7 +234,7 @@ async def test_issue_snapshot_provenance_survives_save_reload_and_sensor_toggle(
         snapshot = deepcopy(active.daily_snapshots[day])
         assert origin["mtg_shade"]["active_phase"] == phase
         active.async_commit_setup()
-        await active._store._async_callback_delayed_write()
+        await active._async_flush_history()
         await active.async_close()
     with freeze_time(start + timedelta(hours=12), real_asyncio=True):
         options = {**entry.options, "mtg_shade": {**entry.options["mtg_shade"], "enabled": phase == "disabled"}}
@@ -326,8 +326,8 @@ async def test_unmarked_stored_snapshot_never_inherits_current_mtg_option_on_loa
             assert active.daily_snapshots["2026-06-02"] == snapshot
             assert active.daily_snapshot_provenance["2026-06-02"] == original_origin
             active.async_commit_setup()
-            await active._store._async_callback_delayed_write()
-            saved = active._read_history_store(active._store)
+            await active._async_flush_history()
+            saved, _ = await hass.async_add_executor_job(active._read_primary_history)
             assert saved["daily_snapshot_provenance"]["2026-06-02"] == original_origin
             assert "mtg_shade" not in saved["daily_snapshot_provenance"]["2026-06-02"]
         finally:

@@ -81,7 +81,11 @@ Lern-/Qualitätsdiagnosen, ausgegebene Tagesbeginn-Snapshots und die gelernte
 Direktstrahl-Schattentabelle. In den Historienstores
 werden keine ausführbaren Modell-Pickles gespeichert; Modelle entstehen lokal aus Zeilen.
 
-Je Eintrag gibt es einen aktuellen Store `adaptive_solar.<entry_id>.history_v2` und
+Im Entwicklungsstand bilden der Checkpoint `adaptive_solar.<entry_id>.history_v2`
+und das optionale `adaptive_solar.<entry_id>.history_delta_v1` die aktuelle Historie.
+Beide enthalten private Daten. Bis zum nächsten Checkpoint können bereits
+logisch entfernte Zeilen in der älteren Basis erhalten bleiben.
+[Aufbewahrung und Sicherung](../technik/ha-performance.md). Zusätzlich gibt es
 einen nur lesend berücksichtigten Legacy-Key. Forecast- und Istintervalle sind auf
 höchstens 120 Tage, 60.000 Forecastzeilen und 30.000 Istzeilen begrenzt;
 Zeilengrenzen können den Zeitraum verkürzen. Tagesbeginn-Snapshots werden separat
@@ -94,7 +98,7 @@ HA-Aktionsspuren/Recorder/Logs können eigene Datenkopien enthalten.
 [Provenienz und Import](../technik/forecast-repairs.md).
 
 Seit 0.2.18 werden bei neuen vollständigen Tagesbeginn-Snapshots zusätzlich
-deren native Stundenenergien unter `daily_snapshot_curves` im selben Store
+deren native Stundenenergien unter `daily_snapshot_curves` in derselben logischen Historie
 gespeichert. Sie folgen der vorhandenen Snapshotaufbewahrung. Die Kurve wird
 am Tag-0-Sensor angezeigt, bleibt aber wie die laufende Forecastkurve von
 Recorder-Attributen ausgeschlossen. Alte Tagessummen werden nicht nachträglich
@@ -244,7 +248,7 @@ gelöscht werden.
 
 Für vollständige Löschung zuerst Verbraucher und Sicherungsbedarf klären, dann den
 Eintrag entfernen und seine exakten Storekeys in einen getrennten administrativen
-Löschplan aufnehmen: Primary `adaptive_solar.<entry_id>.history_v2`, Vergleichsarchiv
+Löschplan aufnehmen: Primary `adaptive_solar.<entry_id>.history_v2`, optionales `adaptive_solar.<entry_id>.history_delta_v1`, Vergleichsarchiv
 `adaptive_solar.<entry_id>.comparison_v1` und nur lesender Legacy-Key
 `adaptive_solar.<entry_id>`. Falls jemals MTG verwendet wurde, zusätzlich den vierten
 Key `adaptive_solar.<entry_id>.mtg_shade_v1` einschließlich Quellenbindung,

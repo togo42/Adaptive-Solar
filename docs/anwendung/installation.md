@@ -65,6 +65,11 @@ Diskbudget stehen im [Speichervertrag](../archiv/archive-storage-contract.md); d
 Die kostenlose Wetter-API ist für nichtkommerzielle Nutzung vorgesehen;
 [Datenflüsse und Bedingungen](datenschutz.md).
 
+**Entwicklungsstand mit inkrementeller Historie.** Vor einem Wechsel
+[gemeinsame Sicherung und Rückweg](../technik/ha-performance.md#upgrade-und-rückweg)
+beachten. Ein Downgrade mit aktivem `history_delta_v1` verliert den Zugriff auf
+jüngere Messungen und Prognosen. Erst mit dem neuen Code konsolidieren.
+
 ## 2. Vorbereiten
 
 1. Unter **Einstellungen → System → Reparaturen → Systeminformationen** Core,

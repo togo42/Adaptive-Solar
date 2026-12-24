@@ -28,8 +28,9 @@ den Fit wiederverwendbar. Die Qualitäts- und Historiengates gelten weiterhin.
 
 ## Geschützte Historien beim Start
 
-Primary `history_v2` und der nur lesende Legacy-Key werden jeweils einmal im
-Worker gelesen. Der Ladepfad prüft die reale Datei und ihren HA-Store-Envelope,
+Der Worker liest `history_v2` und das optionale `history_delta_v1` gemeinsam.
+Der nur lesende Legacy-Key kommt nur bei Abwesenheit beider Dateien infrage.
+[Checkpoint, Wiederanlauf und Trainingscache](ha-performance.md). Der Ladepfad prüft die reale Datei und ihren HA-Store-Envelope,
 bevor Historienzeilen verwendet werden. Ausschließlich ein beim Dateisystemcheck
 tatsächlich fehlender Primary erlaubt den Legacyfallback. Ungültiges JSON oder
 UTF-8, ein Verzeichnis, fehlende Leserechte, andere Lesefehler und unbekannte

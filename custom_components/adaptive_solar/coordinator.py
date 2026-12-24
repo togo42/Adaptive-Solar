@@ -1,6 +1,7 @@
 """HA coordination, prospective feature archive and measured energy intervals."""
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
@@ -11,6 +12,7 @@ import json
 import hashlib
 import logging
 import math
+import os
 from threading import get_ident
 from time import perf_counter
 from pathlib import Path
@@ -18,13 +20,15 @@ from typing import Any, Mapping
 from uuid import uuid4
 from urllib.parse import quote, unquote
 
-from homeassistant.core import callback
-from homeassistant.helpers.event import async_track_state_change_event, async_track_state_report_event
+from homeassistant.const import EVENT_HOMEASSISTANT_FINAL_WRITE
+from homeassistant.core import CoreState, callback
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event, async_track_state_report_event
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util.json import load_json
 from homeassistant.util.async_ import run_callback_threadsafe
 
+from . import history_delta
 from .const import (
     COUNTER_PLAUSIBILITY_WINDOW_SECONDS, COUNTER_PENDING_WAIT_SECONDS, MEASUREMENT_CONTRACT, DOMAIN, MAX_ARCHIVE_ROWS, MAX_ENERGY_GAP_SECONDS, MAX_TRAINING_ROWS,
     MAX_MEASUREMENT_GAP_SECONDS_PER_HOUR, MAX_MEASUREMENT_SINGLE_GAP_SECONDS, MAX_PARTIAL_MEASUREMENT_GAP_SECONDS,
@@ -42,6 +46,7 @@ from .core.measurement import MeasurementIndex, MeasuredBlock, blocks as measure
 from .core.models import ForecastPoint, Observation, SiteConfig, TrainingSample, midpoint_lead_hours, utc_time
 from .core.nowcast import PowerObservationHistory
 from .core.rejection import RejectionDetails, detail_time
+from .core.training_cache import JoinCache, JoinState, closed_prefix
 from .core.physics import clear_sky_ghi, solar_position
 from .core.shade_learning import evaluate_mtg_shade_step, evaluate_shade_step
 from .core.mtg_shade import (
@@ -228,7 +233,7 @@ def lead_bucket(issued_at: datetime, start: datetime, end: datetime) -> int:
     return lead_bin(midpoint_lead_hours(issued_at, start, end))
 
 
-def _unique_seconds(spans) -> float:
+def _merged_spans(spans):
     """Duration union, so neither origins nor overlapping cells multiply time."""
     merged = []
     for start, end in sorted(set(spans)):
@@ -236,7 +241,11 @@ def _unique_seconds(spans) -> float:
             merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
         else:
             merged.append((start, end))
-    return sum((end - start).total_seconds() for start, end in merged)
+    return merged
+
+
+def _unique_seconds(spans) -> float:
+    return sum((end - start).total_seconds() for start, end in _merged_spans(spans))
 
 
 def _paired_forecast_origins(rows, *, slots, forecast_days):
@@ -293,7 +302,7 @@ def _measurement_block(index, a, b):
             if candidates else None), reasons
 
 
-def _endpoint_training(archive, measurement_indexes, existing, as_of, shading, output_caps):
+def _endpoint_training(archive, measurement_indexes, existing, as_of, shading, output_caps, pending):
     """Additional disjoint hourly windows bounded by genuine meter reports.
 
     Only v2 monitored lineages qualify. A frozen common issue must cover every
@@ -305,12 +314,7 @@ def _endpoint_training(archive, measurement_indexes, existing, as_of, shading, o
         occupied[sample.inverter_id].append((sample.start, sample.end))
     occupied_starts = {}
     for inverter, spans in occupied.items():
-        merged = []
-        for start, end in sorted(set(spans)):
-            if merged and start <= merged[-1][1]:
-                merged[-1] = merged[-1][0], max(end, merged[-1][1])
-            else:
-                merged.append((start, end))
+        merged = _merged_spans(spans)
         occupied[inverter] = merged
         occupied_starts[inverter] = [start for start, _ in merged]
     sources = defaultdict(list)
@@ -321,7 +325,7 @@ def _endpoint_training(archive, measurement_indexes, existing, as_of, shading, o
         values.sort(key=lambda item: item[0])
     result = []
     for inverter, index in measurement_indexes.items():
-        current = None
+        current = pending.get(inverter)
         source_index, active_sources = 0, []
         source_rows = sources[inverter]
         for start, end, row in index.rows:
@@ -414,13 +418,15 @@ def _endpoint_training(archive, measurement_indexes, existing, as_of, shading, o
                                                features, measurement_support=candidate.support))
             if accepted:
                 result.extend(accepted)
+        pending[inverter] = current
     return result
 
 
 def join_training(archive: list[dict], intervals: list[dict], *, diagnostics: dict | None = None,
                   as_of: datetime | None = None, shading: BeamShadeTable | None = None,
                   output_caps: Mapping[str, float] | None = None,
-                  rejection_details: dict | None = None) -> list[TrainingSample]:
+                  rejection_details: dict | None = None, _cache: JoinCache | None = None,
+                  _restore_caps: Mapping[str, float] | None = None) -> list[TrainingSample]:
     """Join the longest eligible measured block to each forecast cell.
 
     Coverage >=92%, each edge missing <=180 seconds, and target cells >=30
@@ -442,9 +448,72 @@ def join_training(archive: list[dict], intervals: list[dict], *, diagnostics: di
     Disjoint endpoint windows can additionally integrate a genuine common
     archived forecast issue over exactly their measured support.
     """
+    state = JoinState()
+    origin_count = meter_count = 0
+    if _cache is not None:
+        # Only the native, cutoff-bound join uses this cache. External callers
+        # can pass a live shade table, whose decisions also depend on as_of.
+        plan = (closed_prefix(archive, intervals, as_of, output_caps)
+                if as_of is not None and shading is None and _restore_caps is None else None)
+        prefix = _cache.lookup(plan[0] if plan else None)
+        if plan:
+            _, origin_count, meter_count = plan
+            if prefix is None:
+                prefix = JoinState()
+                origins = archive[:origin_count]
+                _join_part(prefix, origins, intervals[:meter_count], origins, as_of, None, output_caps,
+                           collect=True, restore_caps=None)
+                _cache.prefix = prefix
+            state = prefix.continuation()
+    # Direct cells never cross the boundary. An unfinished endpoint window can
+    # cross it, so use ALL issued cells and occupied direct samples for that pass.
+    _join_part(state, archive[origin_count:], intervals[meter_count:], archive, as_of, shading, output_caps,
+               collect=diagnostics is not None or rejection_details is not None, restore_caps=_restore_caps)
+    outcomes = state.outcomes
+    if diagnostics is not None or rejection_details is not None:
+        if diagnostics is not None:
+            diagnostics.clear()
+        if rejection_details is not None:
+            rejection_details.clear()
+        inverters = set(state.endpoints) | {row["inverter_id"] for row in archive}
+        for inverter in sorted(inverters):
+            completed = [(start, end, reasons) for (key, start, end), reasons in outcomes.items()
+                         if key == inverter and (as_of is None or end <= as_of)]
+            rejected = [(start, end, reasons) for start, end, reasons in completed if "accepted" not in reasons]
+            if rejection_details is not None:
+                details = RejectionDetails()
+                for start, end, reasons in rejected:
+                    if start < end:
+                        details.add(start, end, reasons)
+                details.total = len(rejected)
+                rejection_details[inverter] = details.to_dict()
+            if diagnostics is None:
+                continue
+            counts = Counter(reason for _, _, reasons in rejected for reason in reasons)
+            count, crossings, spans = state.stored.get(inverter, (0, 0, []))
+            seconds = _unique_seconds(state.accepted[inverter])
+            diagnostics[inverter] = {
+                "count_scope": "unique_target_cells_not_forecast_origins",
+                "completed_target_cells": len(completed),
+                "pending_target_cells": sum(key == inverter and end > as_of for key, _, end in outcomes) if as_of is not None else 0,
+                "accepted_target_cells": sum("accepted" in reasons for _, _, reasons in completed),
+                "rejected_target_cells": len(rejected), "rejection_reasons": dict(counts),
+                "accepted_unique_measured_seconds": seconds, "accepted_unique_target_hours": int(seconds // 3600),
+                "stored_measurement_intervals": count,
+                "stored_unique_measured_seconds": sum((b - a).total_seconds() for a, b in spans),
+                "whole_cross_hour_intervals": crossings,
+            }
+    # Preserve the original ordering: direct cells in archive order followed
+    # by endpoint windows in first-seen inverter order and then time order.
+    return state.regular + [sample for rows in state.endpoints.values() for sample in rows]
+
+
+def _join_part(state, archive, intervals, endpoint_archive, as_of, shading, output_caps, *, collect, restore_caps):
+    """Continue an exact join at a boundary shared by archive and measurements."""
     by_inverter = {}
     for stored_row in intervals:
-        for row in expand_interval(stored_row):
+        cap = restore_caps[stored_row["inverter_id"]] * 1000 if restore_caps is not None else None
+        for row in expand_interval(stored_row, cap_w=cap):
             start, end = utc_time(datetime.fromisoformat(row["start"])), utc_time(datetime.fromisoformat(row["end"]))
             energy = row["energy_kwh"]
             if (end <= start or isinstance(energy, bool) or not isinstance(energy, (int, float))
@@ -454,14 +523,22 @@ def join_training(archive: list[dict], intervals: list[dict], *, diagnostics: di
     for rows in by_inverter.values():
         rows.sort(key=lambda item: (item[0], item[1]))
     measurement_indexes = {key: MeasurementIndex(rows, as_of) for key, rows in by_inverter.items()}
-    samples, seen = [], set()
-    outcomes: dict[tuple, set[str]] = defaultdict(set)
-    accepted_spans: dict[str, set[tuple]] = defaultdict(set)
+    samples, seen = state.regular, set()
+    for inverter, rows in by_inverter.items():
+        state.endpoints.setdefault(inverter, [])
+        if collect:
+            count, crossings, spans = state.stored.get(inverter, (0, 0, []))
+            crossings += sum(end > start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+                             for start, end, _ in rows)
+            # Union the spans before summing durations, including adjacent
+            # pieces across midnight, to retain the exact floating-point sum.
+            state.stored[inverter] = count + len(rows), crossings, _merged_spans(
+                spans + [(start, end) for start, end, _ in rows])
     selected_blocks = {}
 
     def note(target, reason):
-        if diagnostics is not None or rejection_details is not None:
-            outcomes[target].add(reason)
+        if collect:
+            state.outcomes[target].add(reason)
 
     for row in archive:
         inverter = row["inverter_id"]
@@ -520,8 +597,8 @@ def join_training(archive: list[dict], intervals: list[dict], *, diagnostics: di
                 note(target, "measurement_edge_exceeded")
             continue
         note(target, "accepted")
-        if diagnostics is not None and (as_of is None or max(b, observed) <= as_of):
-            accepted_spans[inverter].update(selected.support)
+        if collect and (as_of is None or max(b, observed) <= as_of):
+            state.accepted[inverter].update(selected.support)
         key = (inverter, start, stop, issued)
         if key in seen:
             continue
@@ -537,47 +614,13 @@ def join_training(archive: list[dict], intervals: list[dict], *, diagnostics: di
         seen.add(key)
     # Shifted windows reuse original forecasts, never regenerate historical
     # physics. They may use only support not already selected by legacy cells.
-    extra = _endpoint_training(archive, measurement_indexes, samples, as_of, shading, output_caps)
-    samples.extend(extra)
+    extra = _endpoint_training(endpoint_archive, measurement_indexes, samples, as_of, shading, output_caps, state.pending)
     for sample in extra:
+        state.endpoints[sample.inverter_id].append(sample)
         target = sample.inverter_id, sample.start, sample.end
         note(target, "accepted")
-        accepted_spans[sample.inverter_id].update(sample.measurement_support)
-    if diagnostics is not None or rejection_details is not None:
-        if diagnostics is not None:
-            diagnostics.clear()
-        if rejection_details is not None:
-            rejection_details.clear()
-        inverters = set(by_inverter) | {row["inverter_id"] for row in archive}
-        for inverter in sorted(inverters):
-            completed = [(start, end, reasons) for (key, start, end), reasons in outcomes.items()
-                         if key == inverter and (as_of is None or end <= as_of)]
-            rejected = [(start, end, reasons) for start, end, reasons in completed if "accepted" not in reasons]
-            if rejection_details is not None:
-                details = RejectionDetails()
-                for start, end, reasons in rejected:
-                    if start < end:
-                        details.add(start, end, reasons)
-                details.total = len(rejected)
-                rejection_details[inverter] = details.to_dict()
-            if diagnostics is None:
-                continue
-            counts = Counter(reason for _, _, reasons in rejected for reason in reasons)
-            measured_rows = by_inverter.get(inverter, [])
-            seconds = _unique_seconds(accepted_spans[inverter])
-            diagnostics[inverter] = {
-                "count_scope": "unique_target_cells_not_forecast_origins",
-                "completed_target_cells": len(completed),
-                "pending_target_cells": sum(key == inverter and end > as_of for key, _, end in outcomes) if as_of is not None else 0,
-                "accepted_target_cells": sum("accepted" in reasons for _, _, reasons in completed),
-                "rejected_target_cells": len(rejected), "rejection_reasons": dict(counts),
-                "accepted_unique_measured_seconds": seconds, "accepted_unique_target_hours": int(seconds // 3600),
-                "stored_measurement_intervals": len(measured_rows),
-                "stored_unique_measured_seconds": _unique_seconds((start, end) for start, end, _ in measured_rows),
-                "whole_cross_hour_intervals": sum(end > start.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
-                                                  for start, end, _ in measured_rows),
-            }
-    return samples
+        if collect:
+            state.accepted[sample.inverter_id].update(sample.measurement_support)
 
 
 @dataclass(frozen=True)
@@ -622,6 +665,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         self._interval_latest: dict[tuple[str, datetime], tuple[int, dict]] = {}
         self._measurement_part_count = 0
         self._history_revision = 0
+        self._join_cache = JoinCache()
         self.learner_status: dict = {}
         self.input_quality: dict[str, str] = {}
         self._shade_inputs: dict[str, dict[str, Any]] = {}
@@ -664,7 +708,13 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         self._comparison_save_task = None
         self._comparison_storage_status = "not_loaded"
         self._store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.history_v2",
-                            serialize_in_event_loop=False)
+                            atomic_writes=True, serialize_in_event_loop=False)
+        self._delta_store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.history_delta_v1",
+                                  atomic_writes=True, serialize_in_event_loop=False)
+        self._checkpoint: history_delta.Checkpoint | None = None
+        self._delta_cleanup_pending = False
+        self._history_lock = asyncio.Lock()
+        self._cancel_history_timer = self._unsub_history_stop = None
         self._legacy_store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
         self._mtg_options = validate_mtg_options(entry.options.get(CONF_MTG_SHADE, entry.data.get(CONF_MTG_SHADE)), config)
         self._mtg_enabled = self._mtg_options.get("enabled", False)
@@ -688,7 +738,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         await self._async_restore_comparison()
         self._store_writable = False
         try:
-            stored = await self.hass.async_add_executor_job(self._read_history_store, self._store)
+            stored, standalone = await self.hass.async_add_executor_job(self._read_primary_history)
         except Exception as err:
             self._history_storage_status = "invalid_primary_preserved_read_only"
             _LOGGER.warning("Preserving unreadable/unknown Adaptive Solar primary history: %s", type(err).__name__)
@@ -760,6 +810,10 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             self._measurement_part_count, self._interval_latest = restored.part_count, restored.latest
             if restored.pruned:
                 self._history_revision += 1
+            if standalone and not legacy and compatible_features:
+                # A verified previous-version file is already a checkpoint.
+                # Recovery with an overlay will consolidate on the first save.
+                self._checkpoint = history_delta.Checkpoint(stored)
         except (KeyError, TypeError, ValueError, OverflowError):
             self.archive, self.intervals, self.daily_snapshots, self._interval_latest = [], [], {}, {}
             self.daily_snapshot_provenance = {}
@@ -817,8 +871,9 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                     raise ValueError("invalid measurement lineage")
             if not 0 < (end - start).total_seconds() <= 3600 or observed < end or isinstance(energy, bool) or not isinstance(energy, (float, int)) or not math.isfinite(energy) or energy < 0 or row["inverter_id"] not in caps or energy > caps[row["inverter_id"]] * (end - start).total_seconds() / 3600 * 1.1:
                 raise ValueError("invalid measured history")
-            expand_interval(row, cap_w=caps[row["inverter_id"]] * 1000)
-        join_training(archive, intervals)
+        # Validate each original part against its cap inside the mandatory
+        # cold join. There is no need to expand every row twice on restart.
+        join_training(archive, intervals, _restore_caps=caps)
         snapshots, origins = AdaptiveSolarCoordinator._validated_snapshots(stored, True, site, history_fingerprint)
         shade_compatible = (
             stored.get("shade_fingerprint") == shade_fingerprint
@@ -898,6 +953,11 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         if self._mtg_persistence_active and not self._closing and not self._mtg_save_pending:
             self._mtg_save_pending = True
             self._mtg_store.async_delay_save(self._stored_mtg_threadsafe, 30)
+
+    def _read_primary_history(self):
+        primary = self._read_history_store(self._store)
+        delta = self._read_history_store(self._delta_store)
+        return history_delta.restore(primary, delta), delta is None
 
     @staticmethod
     def _read_history_store(store):
@@ -1056,23 +1116,23 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 raise ValueError("source configuration does not match original provenance")
             origin = {**supplied, "source": "operator_restore"}
         snapshot, origin = validate_snapshot(day, snapshot, origin, self.site)
-        # Keep proposals out of sensor-visible data while making concurrent
-        # scheduled writes include them. Store.async_save logs some disk errors
-        # without raising: verify the actual file rather than its memory cache.
-        self._pending_day_start_imports[day] = snapshot, origin
-        try:
-            await self._store.async_save(self._stored())
-            persisted = await self.hass.async_add_executor_job(load_json, self._store.path)
-            data = persisted.get("data", {})
-            expected = {key: value for key, value in snapshot.items() if key != "forecast"}
-            if (data.get("daily_snapshots", {}).get(day) != expected
-                    or data.get("daily_snapshot_curves", {}).get(day) != snapshot.get("forecast")
-                    or data.get("daily_snapshot_provenance", {}).get(day) != origin):
-                raise ValueError("day-start forecast storage readback failed")
-            self.daily_snapshots[day], self.daily_snapshot_provenance[day] = snapshot, origin
-        finally:
-            self._pending_day_start_imports.pop(day, None)
-        self.async_update_listeners()
+        # Serialize imports with both timer and final saves. A second writer
+        # must never publish an unverified proposal, including on failure.
+        async with self._history_lock:
+            if not self._persistence_active or self._closing:
+                raise ValueError("entry persistence is not writable")
+            today = datetime.now(ZoneInfo(self.site.timezone)).date()
+            if not today - timedelta(days=7) <= target <= today or day in self.daily_snapshots:
+                raise ValueError("only a missing retained historical day may be restored")
+            self._pending_day_start_imports[day] = snapshot, origin
+            try:
+                # The full checkpoint (including curve and original provenance)
+                # is read back and verified before exposing this import.
+                await self._async_save_history(force=True)
+            finally:
+                self._pending_day_start_imports.pop(day, None)
+                if self.daily_snapshots.get(day) is snapshot:
+                    self.async_update_listeners()
 
     @callback
     def async_commit_setup(self, *, defer_writes=False) -> None:
@@ -1096,6 +1156,8 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         self.export.activate()
         self._schedule_mtg_save()
         if self._store_writable and not self._closing:
+            self._unsub_history_stop = self.hass.bus.async_listen_once(
+                EVENT_HOMEASSISTANT_FINAL_WRITE, self._async_final_history)
             self._schedule_save()
         if self._comparison_store_writable and not self._closing:
             self._schedule_comparison_save()
@@ -1106,6 +1168,10 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         self._closing = True
         self._persistence_active = self._comparison_persistence_active = False
         self._mtg_persistence_active = False
+        self._cancel_history_save()
+        if self._unsub_history_stop is not None:
+            self._unsub_history_stop()
+            self._unsub_history_stop = None
         if self._setup_commit_handle is not None:
             self._setup_commit_handle.cancel()
             self._setup_commit_handle = None
@@ -1703,8 +1769,11 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                                                 if item["captured_at"] >= cutoff][-127:]
             self._export_observation_sources.append({"captured_at": now, "sources": raw_state_snapshot})
             observation_sources = list(self._export_observation_sources)
-        # Copy event-loop-owned mutable rows before passing them to a worker.
-        archive, intervals = deepcopy(self.archive), deepcopy(self.intervals)
+        # Both histories publish rows once. Merging meter parts replaces the
+        # whole row, and selection/pruning replace containers. Snapshot their
+        # membership here, without deep-copying the history on the HA loop.
+        archive, intervals = tuple(self.archive), tuple(self.intervals)
+        join_cache = self._join_cache.candidate()
         shading = self.shading.copy()
         shade_inputs = {inv_id: dict(values) for inv_id, values in self._shade_inputs.items()}
         mtg_raw_table, mtg_table = self._mtg_raw_shading.copy(), self._mtg_shading.copy()
@@ -1793,7 +1862,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             started = perf_counter()
             samples = join_training(
                 archive, intervals, diagnostics=alignment, as_of=now,
-                output_caps=output_caps, rejection_details=targets,
+                output_caps=output_caps, rejection_details=targets, _cache=join_cache,
             )
             # Do not preselect historical phases against today's live table.
             # ResidualLearner first fixes regimes/chronological blocks, then
@@ -1993,6 +2062,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
             if not self._closing:
                 self._capture_comparison(None, received_at=datetime.now(UTC))
             raise
+        self._join_cache = join_cache
         self._export_fit_samples, self._fit_as_of = export_fit_samples, fit_as_of
         self._learner, self._fit_signature, self._training_snapshot = learner, fit_signature, snapshot
         self.resource_diagnostics = resources
@@ -2200,21 +2270,131 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
 
     @callback
     def _schedule_save(self) -> None:
-        # Do not postpone the write indefinitely when meters report each second.
+        # Keep the first deadline, even when meters report every second.
         if self._persistence_active and not self._closing and not self._save_pending:
             self._save_pending = True
-            self._store.async_delay_save(self._stored_threadsafe, 30)
+            self._cancel_history_timer = async_call_later(self.hass, 30, self._async_flush_history)
 
-    def _stored_threadsafe(self) -> dict[str, Any]:
-        """Capture live state on its owning loop before native worker encoding."""
-        # Native pending-load readback can also call data_func on the loop.
-        if get_ident() == self.hass.loop_thread_id:
-            return self._stored()
-        return run_callback_threadsafe(self.hass.loop, self._stored).result()
+    @callback
+    def _cancel_history_save(self):
+        self._save_pending = False
+        if self._cancel_history_timer is not None:
+            self._cancel_history_timer()
+            self._cancel_history_timer = None
+
+    async def _async_flush_history(self, _now=None):
+        async with self._history_lock:
+            if self._save_pending and self._persistence_active and not self._closing:
+                try:
+                    await self._async_save_history(force=False)
+                except Exception as err:
+                    _LOGGER.warning("History save failed, retry scheduled: %s", type(err).__name__)
+
+    async def _async_final_history(self, event=None):
+        """Consolidate for code rollback on clean HA shutdown or entry unload."""
+        if event is not None:
+            self._unsub_history_stop = None
+        async with self._history_lock:
+            self._cancel_history_save()
+            if not self._persistence_active:
+                return
+            # While stopping HA defers even Store.async_save until final_write.
+            # Keep our own listener so there is still a verifiable disk readback.
+            if self.hass.state is CoreState.stopping:
+                if self._unsub_history_stop is None:
+                    self._unsub_history_stop = self.hass.bus.async_listen_once(
+                        EVENT_HOMEASSISTANT_FINAL_WRITE, self._async_final_history)
+                return
+            try:
+                await self._async_save_history(force=True)
+            finally:
+                if self.hass.state is not CoreState.stopping:
+                    self._persistence_active = False
+                    self._cancel_history_save()
+                    if self._unsub_history_stop is not None:
+                        self._unsub_history_stop()
+                        self._unsub_history_stop = None
+
+    async def _async_save_history(self, *, force):
+        """Called under the writer lock. New reports get a new deadline."""
+        self._cancel_history_save()
+        try:
+            snapshot = self._stored()
+            task = self.hass.async_create_task(
+                self._async_write_history(snapshot, force), "Adaptive Solar history persistence")
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                # A submitted executor write cannot be cancelled. Drain it
+                # before allowing a newer save or reloaded coordinator to win.
+                await task
+                raise
+        except BaseException:
+            # Even a failed *readback* might follow an atomic replacement.
+            # Never write an overlay against a now-uncertain checkpoint.
+            self._checkpoint = None
+            self._schedule_save()
+            raise
+
+    def _prepare_history_write(self, snapshot, checkpoint, force):
+        if checkpoint is not None:
+            plan = checkpoint.plan(snapshot, force)
+            if plan is not None:
+                payload, updated = plan
+                return self._delta_store, payload, updated
+        previous = self._read_history_store(self._delta_store)
+        if previous is not None:
+            snapshot[history_delta.SUPERSEDES] = history_delta.delta_digest(previous)
+        return self._store, snapshot, history_delta.Checkpoint(snapshot, history_delta.checkpoint_digest(snapshot))
+
+    def _verify_history_write(self, store, checkpoint):
+        # Native Store can log and return normally on disk/serialization errors.
+        saved = self._read_history_store(store)
+        if saved is not None:
+            if store is self._delta_store:
+                if history_delta.delta_digest(saved) == checkpoint.last_delta:
+                    return
+            elif history_delta.checkpoint_digest(saved) == checkpoint.digest:
+                # AtomicWriter can fail its directory sync *after* replacement.
+                # A readback alone then sees the new file. Confirm durability
+                # before removing or overwriting the old checkpoint's overlay.
+                if history_delta.SUPERSEDES in saved:
+                    directory = os.open(Path(store.path).parent, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        os.fsync(directory)
+                    finally:
+                        os.close(directory)
+                return
+        raise ValueError("history storage readback failed")
+
+    async def _async_write_history(self, snapshot, force):
+        base = None if self._pending_day_start_imports else self._checkpoint
+        store, payload, checkpoint = await self.hass.async_add_executor_job(
+            self._prepare_history_write, snapshot, base, force)
+        if payload is not None:
+            if self.hass.state is CoreState.stopping:
+                # Do not let a deferred Store write race the final checkpoint.
+                raise RuntimeError("waiting for final history write")
+            await store.async_save(payload)
+            await self.hass.async_add_executor_job(self._verify_history_write, store, checkpoint)
+            self._checkpoint = checkpoint
+            self._delta_cleanup_pending = store is self._store and history_delta.SUPERSEDES in payload
+            # Publish inside the shielded operation. A cancelled service call
+            # cannot undo an already verified import at the next timer save.
+            for day, (value, origin) in self._pending_day_start_imports.items():
+                self.daily_snapshots[day], self.daily_snapshot_provenance[day] = value, origin
+        if self._delta_cleanup_pending:
+            # A committed operator import must remain visible even if cleanup
+            # fails. Retry on the next save unless a new delta replaces it.
+            try:
+                await self._delta_store.async_remove()
+            except OSError as err:
+                _LOGGER.warning("Superseded history delta retained: %s", type(err).__name__)
+            else:
+                self._delta_cleanup_pending = False
 
     @callback
     def _stored(self) -> dict[str, Any]:
-        self._save_pending = False
         # Enforce the same bounds the reader requires even if no forecast
         # refresh succeeds between meter reports, delayed writes or shutdown.
         self._prune(datetime.now(UTC))
@@ -2236,7 +2416,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
                 "learning_feature_contract": LEARNING_FEATURE_CONTRACT,
                 "measurement_contract": MEASUREMENT_CONTRACT,
                 BEAM_SHADE_STORE_KEY: self.shading.to_dict(),
-                "archive": list(self.archive), "intervals": [dict(row) for row in self.intervals],
+                "archive": list(self.archive), "intervals": list(self.intervals),
                 "daily_snapshots": snapshots, "daily_snapshot_provenance": origins, "daily_snapshot_curves": curves}
 
     async def async_close(self) -> None:
@@ -2273,8 +2453,7 @@ class AdaptiveSolarCoordinator(DataUpdateCoordinator):
         if self._comparison_save_task is not None:
             await finish(lambda: self._comparison_save_task)
         if self._persistence_active:
-            self._persistence_active = False
-            await finish(lambda: self._store.async_save(self._stored()))
+            await finish(self._async_final_history)
         if self._comparison_persistence_active:
             try:
                 self._comparison_archive.prune(datetime.now(UTC))
