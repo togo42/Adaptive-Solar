@@ -117,6 +117,7 @@ Bei neuen Helfern oder neuen Schreibarten die passende Zeile ergänzen.
 
 | Einstiegspunkt | Schreibart / Ziel | Schutzregel und Zuständigkeit |
 | --- | --- | --- |
+| `benchmark_ha.py` | Temporäre HA-Konfiguration und Journal in eigenem Verzeichnis unter `artifacts/`, Bericht auf stdout | Eingabekopien, eigener temporärer Baum, SHA-256-Abgleich vor und nach dem Replay |
 | `forecast.py`, `evaluate.py` | Bericht atomar ersetzen | `replay_paths`: Eingaben, Programme und Ressourcen erhalten; Ziel vor Lesen und Veröffentlichung prüfen |
 | `analyze_learning_support.py`, `qualify_actuals.py` | Bericht atomar ersetzen | Gemeinsamer Programmschutz und sämtliche expliziten Daten-/Policy-/Qualitätseingaben |
 | `continuous_quality.py`, `replay_archive.py` | Bericht atomar ersetzen | Zusätzlich außerhalb der Quellarchivwurzel, lexikalisch und aufgelöst |

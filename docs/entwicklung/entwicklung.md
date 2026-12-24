@@ -3,6 +3,8 @@
 Stand: 05.11.2026. [Repositoryregeln](../../AGENTS.md), [Verträge](../technik/implementation-contract.md)
 und [Validierungsgrenzen](validierung.md) ergänzen diesen Einstieg.
 
+Für Laufzeitvergleiche mit eingefrorenen Eingaben gibt es den [lokalen HA-Benchmark](benchmark-ha.md).
+
 ## 1. Prüfumgebung reproduzieren
 
 Python 3.14 für native HA-Tests verwenden; Python ab 3.13 gilt für den HA-freien Kern.
