@@ -5,6 +5,45 @@ versionierten Release- und Prüfberichten übernommen. Sie beschreiben damalige
 Prüfungen; die Dokumentationsneuordnung ist weder ein neuer vollständiger
 Integrationsreview noch eine erneute Laufzeitprüfung.
 
+## 24.12.2026 – Teilmodelle bei einem erneuten Fit
+
+Der [Teilmodellcache](../technik/ha-performance.md#teilmodelle-bei-einem-erneuten-fit)
+wurde gegenüber `4e7300c` geprüft. Der integrierte Self-Review und eine
+unabhängige Prüfung umfassten beide Regressionspfade, die zeitliche Freigabe,
+Schatten und Gewichtung, die Lebensdauer der Modelle, den Abbruch von Workern
+und die Veröffentlichung nach der Archivauswahl.
+
+Der gewählte externe Änderungsreview mit Gemini Helium High über `agy` 1.6.4
+(`gemini-helium-high`, Effort `high`) ergab `mergeable` ohne Befunde.
+Eingebettet waren alle zehn geänderten Dateien und 18 zugehörige
+Schnittstellen sowie die Diffs von Koordinator und Learning. Die Auswertung
+hat den Eingabetext über sieben bestätigte Blöcke bytegenau rekonstruiert,
+alle vier Kontextcodes in Reihenfolge, acht erfolgreiche Turns in derselben
+Sitzung, keine Werkzeugschritte im Stream, striktes Antwortschema, Exitcode
+und unveränderte CLI- und Quellhashes geprüft. Das ist ein begrenzter
+Agy-Nachweis. Interne Kontextbelegung und Kompaktierung sind im Stream
+nicht vollständig überprüfbar. Keine native Grok- oder Codex-Gesamtserie
+und keine Releasefreigabe. Dieser nachträgliche Nachweis liegt außerhalb
+des Prüftexts.
+
+| Gegenstand | SHA-256 |
+| --- | --- |
+| Öffentliches Inventar | `e323ce600a1f02f5a51c2cbc48b108848dfdfb21b07b8685705bf23ab1079d43` |
+| Eingebetteter Textumfang | `88935cbe3db043fa33a145df41d436ab11eadf0c529da1f67f4bf5a1d3c3312c` |
+| Agy-Eingabestrom | `be24c764d6c56e865e69d1061a1dc979184363646cde997bc00c7050cea4063d` |
+| Prüfbeleg | `8a2f532bdb8d8f61f4cbd44338167494546bf88d9599a429a47cdcb1772b506a` |
+
+Stand `3e4f6f2` bestand unter HA Core 2026.10.4 alle 4.902 Tests bei
+92,36 % kombinierter Zeilen- und Zweigabdeckung. Wie im Referenzlauf gab
+es 30 SQLite-Ressourcenwarnungen. Beide zusätzlichen nativen Testsuiten
+bestanden zusammen 49 Fälle. Ruff, Abhängigkeitsprüfung und Wheelbau
+waren erfolgreich. Der [lokale HA-Vergleich](benchmark-ha.md) mit
+Core 2026.12.3 bestätigte für 68 Ausgaben die vollständige fachliche
+Gleichheit nach der beschriebenen Normalisierung einschließlich Journal
+und Wiederherstellung. Ein zeitgleicher Kontrolllauf für einen Eintrag
+bestätigte die Gleichheit erneut. Keine Aussage über die CPU-Last einer
+produktiven Installation oder eine Verbesserung der Prognosegüte.
+
 ## 24.12.2026 – Schreiblast und Datenaufbereitung in Home Assistant
 
 [Funktionsumfang und Sicherung](../technik/ha-performance.md) sowie
