@@ -5,6 +5,55 @@ versionierten Release- und Prüfberichten übernommen. Sie beschreiben damalige
 Prüfungen; die Dokumentationsneuordnung ist weder ein neuer vollständiger
 Integrationsreview noch eine erneute Laufzeitprüfung.
 
+## 24.12.2026 – Schreiblast und Datenaufbereitung in Home Assistant
+
+[Funktionsumfang und Sicherung](../technik/ha-performance.md) sowie
+[Messverfahren](benchmark-ha.md) beziehen sich auf den lokalen Entwicklungsstand
+86caacd gegenüber a0bf1b8 mit bestehender Fit-Wiederverwendung.
+Die getrennten Untersuchungen von Persistierung und Trainingsabgleich,
+die unabhängige Prüfung der Abschluss- und Importpfade und der integrierte
+Self-Review umfassten auch das Verhalten nach abgebrochenem Tagesimport,
+fehlgeschlagener Bereinigung und zeitgleichen Messungen.
+
+Der ausdrücklich gewählte externe Änderungsreview mit Gemini Helium High
+(`agy` 1.6.4, `gemini-helium-high`, Effort `high`) ergab `mergeable` ohne
+Befunde. Eingebettet waren die 19 gegenüber a0bf1b8 geänderten Dateien und
+17 zugehörige Schnittstellen, zusätzlich der Koordinator-Diff. Inventar
+und Dateioffsets wurden mit dem Projektwerkzeug erstellt. Ein abgeschnittener
+Einzelversuch blieb ungültig. Für den gewerteten Lauf wurden die Eingabebytes
+aus neun bestätigten Blöcken rekonstruiert, alle vier Kontrollcodes in der
+Endantwort geprüft und zehn erfolgreiche Turns in derselben Sitzung ohne
+Werkzeugschritt im Stream, striktes Ergebnisformat, Exitcode sowie unveränderte
+Quellen und CLI geprüft. Die Kontextprüfung ist auf diese Agy-Belege begrenzt.
+Der Stream liefert keinen vollständigen nativen Nachweis der internen
+Kontextbelegung. Es gibt keine Grok-/Codex-Gesamtserie, Releasefreigabe
+oder produktive Erfolgsmessung. Dieser nachträgliche Nachweis liegt
+außerhalb des Prüftexts.
+
+| Gegenstand | SHA-256 |
+| --- | --- |
+| Öffentliches Inventar | `55443276ca59500b4e89fe457bba19d2fa42e3cb507aa4d95d15920120ff68fc` |
+| Eingebetteter Textumfang | `7b6c3b4f81018e987f336899756ac8499c9daf14a465f780272f7415e87938f5` |
+| Agy-Eingabestrom | `cdfaa52d0a442ff8b1d3cee13368960e3b9853f55b3d1422a684d646e718ac17` |
+| Prüfbeleg | `366dedb2d91ab8b9403d85876002eb4d30200faccaf7b9f3f1abb896116086bf` |
+
+Der Testlauf mit HA Core 2026.10.4 bestand 4864 von 4872 Fällen bei
+92,29 % kombinierter Zeilen- und Zweigabdeckung. Acht native Positivkontrollen
+verlangten eine Bibliothek im aktuellen Arbeitsbaum. Mit bytegleicher lokaler
+Kopie bestanden alle 93 Fälle des betroffenen Moduls. Der Abgleich beider
+JUnit-Berichte bestätigt damit alle 4872 Fälle ohne Auslassungen.
+49 zusätzliche native Differenztests bestanden. Für den separaten
+[HA-Vergleich](benchmark-ha.md) mit Core 2026.12.3 stimmten die
+fachlichen Prüfsummen aller Eingabesätze und die logischen Historien
+an jeder geprüften Speicherfrist überein. Beide Drei-Tage-Spuren über
+die Berliner Zeitumstellungen stimmten exakt mit der Ausgangsversion überein.
+
+Die nach dem externen Review ergänzte explizite Schließung der lokalen
+SQLite-Leseverbindung im Benchmark betrifft ausschließlich die
+Ergebnisprüfung nach der Zeitmessung. Sie wurde separat lokal geprüft.
+
+## Frühere Nachweise
+
 Ergänzung vom **06.11.2026, 0.2.24**: Der rein lesende Nachlauf um 12:23 UTC
 bestätigt alle vier nativen Eingangsgates und die vier jeweils neuesten
 Originalexportprüfungen unter unveränderter 900-Sekunden-Frischegrenze und allen

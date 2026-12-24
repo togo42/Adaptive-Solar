@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import Counter
+from contextlib import closing
 from datetime import datetime, timedelta
 from hashlib import sha256
 from itertools import count
@@ -91,7 +92,8 @@ def report(c, raw):
 def journal_hash(root):
     h = sha256()
     kinds = Counter()
-    with sqlite3.connect((Path(root) / "journal.sqlite3").as_uri() + "?mode=ro", uri=True) as db:
+    uri = (Path(root) / "journal.sqlite3").as_uri() + "?mode=ro"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
         for i, (raw,) in enumerate(db.execute("SELECT raw FROM events ORDER BY sequence"), 1):
             event = validate_envelope(json.loads(raw))
             if event["sequence"] != i:
