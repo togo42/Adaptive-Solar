@@ -13,6 +13,9 @@ dem Ubuntu-CI-Runner). Sie werten die ausgelieferten Timervorlagen lokal über
 beide DST-Wechsel aus und starten keine Dienste oder Timer.
 Eine frische Umgebung verhindert Altlasten im HA-Testplugin. Reguläre Paketinstallation
 verwenden: PEP660-Editable kann HAs Namespace-Erkennung stören.
+Das Extra `ha-test` bindet `habluetooth==7.1.2`, weil die Testumgebung für
+Core 2026.10.4 beim Fixture-Aufbau `habluetooth.util.recover_adapter` ersetzt.
+Mit 10.0.1 fehlt dieses Symbol. Der Pin gilt ausschließlich für die Tests.
 
 ```bash
 python3.14 -m venv .venv
